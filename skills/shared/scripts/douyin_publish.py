@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import login_state  # noqa: E402
 import content_guard  # noqa: E402  出站内容安全闸门
 import platform_readback  # noqa: E402  发布读回对账（快照+列表对账协议）
@@ -137,7 +138,12 @@ def _abspaths(csv: str | None) -> list[str]:
 
 def _profile_dir(base: str | None) -> Path:
     root = Path(base).expanduser() if base else Path.home() / ".easel-browser-profiles"
-    return root / PROFILE_NAME
+    return account_registry.active_path("douyin", root / PROFILE_NAME)
+
+
+def _default_login_file(suffix: str) -> Path:
+    """当前账号的默认二维码/验证码文件（outputs/_login/ 下）。"""
+    return account_registry.active_path("douyin", DEFAULT_QR_OUT.with_suffix(suffix))
 
 
 def _proxy(explicit: str | None, disable: bool) -> str | None:
@@ -968,11 +974,11 @@ def _run_login(a) -> int:
         from playwright.sync_api import sync_playwright
     except Exception as e:
         _die(f"需要 playwright：{e}", 3)
-    qr_out = Path(a.qr_out).expanduser() if a.qr_out else DEFAULT_QR_OUT
+    qr_out = Path(a.qr_out).expanduser() if a.qr_out else _default_login_file(".png")
     timeout_s = a.timeout or 180
     sf = getattr(a, "status_file", None)
     code_file = (Path(a.sms_code_file).expanduser() if getattr(a, "sms_code_file", None)
-                 else qr_out.parent / "douyin.code")
+                 else _default_login_file(".code"))
     login_state.read_sms_code(str(code_file))  # 清理陈旧验证码文件
     login_state.write_status(sf, "starting")
     if a.headed:
@@ -1236,7 +1242,7 @@ def _publish(a, kind: str) -> int:
             if wall_up:
                 code_file = (Path(a.sms_code_file).expanduser()
                              if getattr(a, "sms_code_file", None)
-                             else DEFAULT_QR_OUT.parent / "douyin.code")
+                             else _default_login_file(".code"))
                 if not _handle_publish_sms(page, code_file, sf):
                     _dump_publish_fail(page, "publish-sms-fail")
                     published = False
@@ -1249,7 +1255,7 @@ def _publish(a, kind: str) -> int:
                         # 收尾阶段才发现墙（渲染更晚）——立即进短信流程，绝不对着墙空点
                         code_file = (Path(a.sms_code_file).expanduser()
                                      if getattr(a, "sms_code_file", None)
-                                     else DEFAULT_QR_OUT.parent / "douyin.code")
+                                     else _default_login_file(".code"))
                         if not _handle_publish_sms(page, code_file, sf):
                             _dump_publish_fail(page, "publish-sms-fail")
                             published = False

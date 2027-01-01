@@ -10,6 +10,9 @@ from __future__ import annotations
 import argparse, json, sys, time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PROFILE_DIR = Path.home() / ".easel-browser-profiles" / "ZhihuProfile"
 
@@ -40,7 +43,7 @@ def fetch_comments(article_url: str, limit: int = 100):
 
     with sync_playwright() as p:
         browser = p.chromium.launch_persistent_context(
-            str(PROFILE_DIR),
+            str(account_registry.active_path("zhihu", PROFILE_DIR)),
             headless=True,
             args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
         )

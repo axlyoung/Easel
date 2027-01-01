@@ -23,6 +23,7 @@ layer: general
 
 统一走确定性脚本（CWD=项目根）。读的是**本地登录态**（`~/.easel-browser-profiles/<平台>Profile`），
 不是画像；登录一次长期复用，登录/退出在 Web「账号」页操作，本 SKILL 只读不改登录态。
+同一平台有多个账号时，命令前加 `EASEL_ACCOUNT=<账号标识>`；有哪些账号用 `account_registry.py list --platform <平台>` 查，用户没说查哪个就逐个查。
 
 | 依赖 | 说明 |
 |------|------|

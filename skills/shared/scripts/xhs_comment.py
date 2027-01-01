@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import content_guard  # noqa: E402  出站内容安全闸门
 
 PROFILE_NAME = "XiaohongshuProfile"
@@ -129,7 +130,7 @@ def _die(msg: str, code: int = 1) -> None:
 
 def _profile_dir(base: str | None) -> Path:
     root = Path(base).expanduser() if base else Path.home() / ".easel-browser-profiles"
-    return root / PROFILE_NAME
+    return account_registry.active_path("xiaohongshu", root / PROFILE_NAME)
 
 
 def _proxy(explicit: str | None, disable: bool) -> str | None:

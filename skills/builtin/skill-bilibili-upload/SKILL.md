@@ -39,7 +39,7 @@ layer: publish
 # 0) 检查环境
 python <skill>/scripts/bili_upload.py check
 # 1) 首次登录（扫码，生成 cookies.json）
-python <skill>/scripts/bili_upload.py login --cookie cookies.json
+python <skill>/scripts/bili_upload.py login
 # 2) 看分区
 python <skill>/scripts/bili_upload.py tid
 # 3) 预览投稿命令（dry-run）
@@ -47,7 +47,7 @@ python <skill>/scripts/bili_upload.py upload --video out.mp4 --title "标题" \
   --partition 知识 --tag "AI,教程,效率" --desc "简介" --cover cover.jpg
 # 4) 真正投稿
 python <skill>/scripts/bili_upload.py upload --video out.mp4 --title "标题" \
-  --partition 知识 --tag "AI,教程" --cover cover.jpg --cookie cookies.json --exec
+  --partition 知识 --tag "AI,教程" --cover cover.jpg --exec
 ```
 
 - 转载：`--copyright 2 --source <原链接>`。

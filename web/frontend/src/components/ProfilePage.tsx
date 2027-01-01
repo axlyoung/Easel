@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { ApiError, fetchPersonaFiles, savePersonaFile, deletePersona, fetchAccountAnalytics } from '../lib/api';
-import type { PersonaItem, PersonaFile, AccountAnalytics } from '../lib/api';
+import { ApiError, fetchPersonaFiles, savePersonaFile, deletePersona, fetchAccountAnalytics, fetchAccounts } from '../lib/api';
+import { accountTitle, usableAccounts } from '../lib/accounts';
+import type { PersonaItem, PersonaFile, AccountAnalytics, AccountItem } from '../lib/api';
 import { renderMarkdown } from '../lib/sanitize';
 import { IconProfile, IconPlus } from './icons';
 
@@ -167,6 +168,13 @@ function ProfileDetail({ persona, onDeleted, onBack, onUsePersona, inUse }: Omit
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<{ message: string; kind: 'ok' | 'error' } | null>(null);
   const [fetchingWx, setFetchingWx] = useState(false);
+  const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  useEffect(() => {
+    let ignore = false;
+    fetchAccounts().then((list) => { if (!ignore) setAccounts(list); }).catch(() => { /* 只影响下面那行展示 */ });
+    return () => { ignore = true; };
+  }, []);
+  const bound = accounts.filter((a) => a.personas.includes(persona));
 
   useEffect(() => {
     if (!persona) { setFiles([]); return; }
@@ -212,7 +220,13 @@ function ProfileDetail({ persona, onDeleted, onBack, onUsePersona, inUse }: Omit
   const handleFetchWechat = async (filename: string) => {
     setFetchingWx(true);
     try {
-      const a = await fetchAccountAnalytics('wechat-oa');
+      const options = usableAccounts(await fetchAccounts(), 'wechat-oa', persona);
+      const source = options.find((item) => item.loggedIn) ?? options[0];
+      if (!source) {
+        showToast('这个画像没有可用的公众号：请先到「账号」页绑定', 'error');
+        return;
+      }
+      const a = await fetchAccountAnalytics(source.id);
       if (!a.loggedIn) {
         showToast('公众号后台未登录：请先到「账号」页扫码登录后再抓取', 'error');
         return;
@@ -261,6 +275,8 @@ function ProfileDetail({ persona, onDeleted, onBack, onUsePersona, inUse }: Omit
         <div>
           <h1 className="page-title">{persona}</h1>
           <p className="page-subtitle">六个维度构成一个完整人设，可随时编辑保存。</p>
+          <p className="page-subtitle">绑定账号：{bound.length
+            ? bound.map(accountTitle).join('、') : '暂无'}（在「账号」页设置）</p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className={`btn ${editing ? 'btn-primary' : ''}`} onClick={() => setEditing((v) => !v)}>

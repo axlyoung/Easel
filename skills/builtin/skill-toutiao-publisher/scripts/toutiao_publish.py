@@ -46,6 +46,7 @@ _SHARED_SCRIPTS = PROJECT_ROOT / "skills" / "shared" / "scripts"
 if str(_SHARED_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SHARED_SCRIPTS))
 
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import content_guard  # noqa: E402  出站内容安全闸门
 import login_qr  # noqa: E402
 import output_paths  # noqa: E402  产物路径规约
@@ -497,10 +498,15 @@ def _wait_receipt(page, receipt: dict, timeout_ms: int) -> bool:
     return receipt['outcome'] == 'accepted'
 
 
+def _profile_dir() -> Path:
+    return account_registry.active_path("toutiao", PROFILE_DIR)
+
+
 def _open_browser(pw, headed: bool):
-    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    profile = _profile_dir()
+    profile.mkdir(parents=True, exist_ok=True)
     ctx = pw.chromium.launch_persistent_context(
-        str(PROFILE_DIR), headless=not headed, args=LAUNCH_ARGS,
+        str(profile), headless=not headed, args=LAUNCH_ARGS,
         viewport={"width": 1440, "height": 900},
     )
     return ctx, ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -517,7 +523,7 @@ def login(wait_seconds: int, headed: bool = True) -> int:
         while time.time() < deadline:
             if _backend_authenticated(page):
                 ctx.close()
-                print(f"登录成功，profile 已保存到 {PROFILE_DIR}", file=sys.stderr)
+                print(f"登录成功，profile 已保存到 {_profile_dir()}", file=sys.stderr)
                 return 0
             page.wait_for_timeout(2000)
         ctx.close()
@@ -782,10 +788,11 @@ def _probe_identity(headed: bool = False) -> dict:
         out["error"] = "未安装 playwright"
         return out
     try:
-        PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        profile = _profile_dir()
+        profile.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as pw:
             ctx = pw.chromium.launch_persistent_context(
-                str(PROFILE_DIR), headless=not headed, locale="zh-CN", args=LAUNCH_ARGS,
+                str(profile), headless=not headed, locale="zh-CN", args=LAUNCH_ARGS,
                 viewport={"width": 1440, "height": 900},
             )
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -828,10 +835,11 @@ def _read_display_name(page) -> str:
 def cmd_login(argv: list[str]) -> int:
     args = _login_parser().parse_args(argv)
     root = PROJECT_ROOT / "outputs" / "_login"
-    qr_out = _resolve(args.qr_out) if args.qr_out else (root / "toutiao.png")
+    qr_out = _resolve(args.qr_out) if args.qr_out \
+        else account_registry.active_path("toutiao", root / "toutiao.png")
     status_file = (Path(args.status_file).expanduser() if args.status_file
-                   else (root / "toutiao.json"))
-    return _qr_login(PROFILE_DIR, qr_out, status_file, args.timeout, headed=args.headed)
+                   else account_registry.active_path("toutiao", root / "toutiao.json"))
+    return _qr_login(_profile_dir(), qr_out, status_file, args.timeout, headed=args.headed)
 
 
 def cmd_whoami(argv: list[str]) -> int:

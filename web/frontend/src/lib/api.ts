@@ -542,8 +542,12 @@ export function deleteSession(sessionKey: string): Promise<{ deleted: boolean }>
 
 // ---- 账号登录 ----
 export interface AccountItem {
+  id: string;           // 账号标识：默认账号 = platform，追加的账号 = platform--xxxxxx；登录/校验/发布都用它
   platform: string;
-  name: string;
+  name: string;         // 平台名
+  label: string;        // 备注名，区分同平台的多个账号
+  isDefault: boolean;   // 平台自带的账号，不能删除
+  personas: string[];   // 绑定的画像（一个账号可绑多个）
   backend: string;      // xhs | web | biliup | unsupported
   supported: boolean;
   loggedIn: boolean;
@@ -605,6 +609,29 @@ export interface LoginStatus {
 
 export function fetchAccounts(): Promise<AccountItem[]> {
   return request<AccountItem[]>('/api/accounts');
+}
+
+/** 给平台再加一个账号（登录态独立），建好后再登录。 */
+export function createAccount(payload: { platform: string; label: string; personas: string[] }): Promise<AccountItem> {
+  return request<AccountItem>('/api/accounts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 改备注名 / 绑定的画像。 */
+export function updateAccount(id: string, payload: { label?: string; personas?: string[] }): Promise<AccountItem> {
+  return request<AccountItem>(`/api/accounts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 删除追加的账号（连同登录态）；平台默认账号不能删。 */
+export function deleteAccount(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export interface AccountWhoami {
@@ -694,8 +721,10 @@ export function loginStatus(platform: string): Promise<LoginStatus> {
 
 // ---- 归因层：账号创作数据 ----
 export interface AnalyticsPlatform {
+  id: string;
   platform: string;
   name: string;
+  label: string;
   loggedIn: boolean;
 }
 
@@ -724,7 +753,7 @@ export function fetchAnalyticsPlatforms(): Promise<AnalyticsPlatform[]> {
 /** 抓某平台已登录账号的创作数据，客户端等待时限略长于后端。 */
 export function fetchAccountAnalytics(platform: string): Promise<AccountAnalytics> {
   return request<AccountAnalytics>(`/api/analytics/${encodeURIComponent(platform)}`,
-    { signal: AbortSignal.timeout(platform === 'wechat-oa' ? 195000 : 105000) });
+    { signal: AbortSignal.timeout(platform.startsWith('wechat-oa') ? 195000 : 105000) });
 }
 
 /** 回填短信验证码（登录风控短信墙）：提交后 runner 读走填码继续登录。 */

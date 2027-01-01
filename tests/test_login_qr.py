@@ -18,6 +18,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/shared/scripts"
 sys.path.insert(0, str(SCRIPTS))
+import account_registry
 import login_qr
 import login_state
 import web_publisher
@@ -789,13 +790,13 @@ def test_zhihu_runner_handles_launch_failure_or_login_during_capture(tmp_path, m
 
 def web_functions():
     tree = ast.parse((ROOT / "web/app.py").read_text(encoding="utf-8"))
-    names = {"api_login_start", "_start_login", "_login_status"}
+    names = {"api_login_start", "_start_login", "_login_status", "_account_runner", "_account_env"}
     nodes = [node for node in tree.body
              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
     for node in nodes:
         node.decorator_list = []
     env = {"json": json, "subprocess": subprocess, "sys": sys, "asyncio": asyncio,
-           "_LOGIN_START_LOCKS": {}}
+           "_LOGIN_START_LOCKS": {}, "account_registry": account_registry}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "web/app.py", "exec"), env)
     return env
 

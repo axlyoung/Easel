@@ -44,6 +44,12 @@ def set_account(account_name: Optional[str]) -> None:
     _active_account = account_name
 
 
+def _easel_account() -> Optional[str]:
+    """Easel 账号页追加的公众号（EASEL_ACCOUNT=wechat-oa--xxxxxx）在 yaml 里的账号名。"""
+    suffix = os.environ.get("EASEL_ACCOUNT", "").partition("wechat-oa--")[2]
+    return f"web--{suffix}" if suffix else None
+
+
 def get_account_name() -> Optional[str]:
     """读取当前激活的账号名。"""
     return _active_account
@@ -201,7 +207,7 @@ def get_config(account_name: Optional[str] = None) -> Dict[str, Any]:
             "sync_platforms": list[str] | None,   # 可选,未配置为 None
         }
     """
-    account_name = account_name or _active_account
+    account_name = account_name or _active_account or _easel_account()
 
     yaml_config = _load_config_yaml()
     if not yaml_config or "accounts" not in yaml_config or not yaml_config["accounts"]:

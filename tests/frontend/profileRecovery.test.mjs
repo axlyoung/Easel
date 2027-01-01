@@ -167,7 +167,7 @@ function mount(component, api = {}, confirm = true) {
   runInNewContext(compile(`${read('components/ProfilePage.tsx')}\nexport { ProfileDetail };`), {
     exports, Error, setTimeout: () => 0, window: { confirm: () => confirm },
     require: name => name === 'react' ? hooks : name === 'react/jsx-runtime' ? { jsx, jsxs: jsx }
-      : name === '../lib/api' ? { ApiError, ...api } : {},
+      : name === '../lib/api' ? { ApiError, fetchAccounts: async () => [], ...api } : {},
   });
   const render = props => {
     cursor = 0;

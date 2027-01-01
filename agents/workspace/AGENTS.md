@@ -91,6 +91,12 @@
 - 常见泄露源是把报错、命令输出、配置示例顺手复制进文案；对外内容只保留用户真正要发布的信息。
 - dry-run 先列出全部命中；真发前由 `skills/shared/scripts/content_guard.py` 确定性扫描，敏感信息命中会 exit 7。删除敏感内容后重发，不用 `--allow-unsafe` 绕过，除非用户明确要求。
 
+同一平台可能登录了多个账号，登录、发布、评论、取数前先确定用哪个，绝不猜：
+
+- 本轮消息写明了画像绑定的账号时，命令前带上它给出的 `EASEL_ACCOUNT=<账号标识>`（Windows PowerShell 先执行 `$env:EASEL_ACCOUNT='<账号标识>'`）；同平台列了多个就先问用户。
+- 脚本报「有 N 个账号，请指定」时，按列出的画像归属选；没选画像或对不上就问用户。不要用绑定给其他画像的账号。
+- 查看绑定：`python skills/shared/scripts/account_registry.py list --persona <画像>`。添加账号、绑定画像由用户在 Web「账号」页操作。
+
 执行任一发布层 SKILL 前做人设一致性检查：
 
 1. 有 Profile 时用 `skill-persona-check` 得到评分和偏离点；无 Profile 则跳过并提示。

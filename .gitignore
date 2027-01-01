@@ -64,6 +64,7 @@ logs/
 
 # 登录态 / 凭证（绝不入库——含 SESSDATA 等 token）
 cookies.json
+cookies--*.json
 
 # Local account profiles (publish only the reusable template)
 profiles/*/

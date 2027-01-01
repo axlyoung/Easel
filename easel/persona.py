@@ -8,10 +8,17 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROFILES_DIR = PROJECT_ROOT / "profiles"
+
+SHARED_SCRIPTS = PROJECT_ROOT / "skills" / "shared" / "scripts"
+if str(SHARED_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SHARED_SCRIPTS))
+
+import account_registry  # noqa: E402
 
 # 六维画像文件的固定顺序（identity/style/... 先，其余 .md 追加在后）
 _FILE_ORDER = [
@@ -78,8 +85,17 @@ def persona_prefix(name: str | None) -> str:
             f"我当前使用的画像是「{name}」。"
             f"本会话的账号长期记忆仅使用 profiles/{name}/memory.md，"
             "不要使用工作区全局 MEMORY.md 作为账号记忆。"
+            + _account_note(name)
         )
     return ""
+
+
+def _account_note(name: str) -> str:
+    """画像绑定了哪些平台账号。登记文件损坏时不拦对话：发布脚本自己会拒绝执行。"""
+    try:
+        return account_registry.persona_note(name)
+    except account_registry.AccountError:
+        return ""
 
 
 # --- 每轮行为提醒（抗长对话指令衰减）----------------------------------------

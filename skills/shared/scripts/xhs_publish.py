@@ -38,6 +38,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import login_state  # noqa: E402
 import login_qr
 import login_transport
@@ -140,7 +141,7 @@ def _abspaths(csv: str | None) -> list[str]:
 
 def _profile_dir(base: str | None) -> Path:
     root = Path(base).expanduser() if base else Path.home() / ".easel-browser-profiles"
-    return root / PROFILE_NAME
+    return account_registry.active_path("xiaohongshu", root / PROFILE_NAME)
 
 
 def _cloak_executable() -> Path | None:
@@ -1130,7 +1131,8 @@ def cmd_login(a) -> int:
     except Exception as e:
         _die(f"需要 playwright：{e}", 3)
 
-    qr_out = Path(a.qr_out).expanduser() if a.qr_out else DEFAULT_QR_OUT
+    qr_out = Path(a.qr_out).expanduser() if a.qr_out \
+        else account_registry.active_path("xiaohongshu", DEFAULT_QR_OUT)
     timeout_s = a.timeout or 180
     sf = getattr(a, "status_file", None)
     login_state.write_status(sf, "starting", "正在启动…")

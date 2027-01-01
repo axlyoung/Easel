@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import account_registry
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -99,11 +101,11 @@ class FakePage:
 
 def load_web_functions():
     tree = ast.parse((ROOT / 'web/app.py').read_text(encoding='utf-8'))
-    names = {'api_mp_login_start', '_stop_mp_login_on_shutdown'}
+    names = {'api_mp_login_start', '_stop_mp_login_on_shutdown', '_account_runner', '_mp_key'}
     nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
     for node in nodes:
         node.decorator_list = []
-    env = {'subprocess': subprocess}
+    env = {'subprocess': subprocess, 'Path': Path, 'account_registry': account_registry}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), 'web/app.py', 'exec'), env)
     return env
 
@@ -114,7 +116,7 @@ class MpLoginTests(unittest.TestCase):
         proc.poll.return_value = None
         status = {'state': 'qr_ready', 'qr': '_login/wechat-oa-mp.png'}
         env.update(LOGIN_RUNNERS={'wechat-oa': {'backend': 'wechat-oa'}},
-                   LOGIN_PROCESSES={'wechat-oa-mp': proc}, _mp_login_status=lambda: status)
+                   LOGIN_PROCESSES={'wechat-oa-mp': proc}, _mp_login_status=lambda account: status)
         # 文件目录与启动依赖未提供；复用会话不应碰触它们。
         for _ in range(2):
             self.assertEqual(asyncio.run(env['api_mp_login_start']('wechat-oa')), {'mode': 'qr', **status})

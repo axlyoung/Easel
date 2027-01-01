@@ -996,7 +996,7 @@ export default function App() {
       case 'outputs':
         return <OutputsPage jumpPath={outputsJump} onJumpHandled={clearOutputsJump} />;
       case 'accounts':
-        return <AccountsPage />;
+        return <AccountsPage personas={personas} />;
       case 'profile':
         return <ProfilePage persona={selectedPersona} onUsePersona={handlePersonaChange} onNewProfile={() => setShowWizard(true)} onDeleted={handleProfileDeleted} loadPersonas={refreshPersonas} />;
       default:

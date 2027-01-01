@@ -28,6 +28,9 @@ import time
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 BROWSER_PROFILES = Path.home() / ".easel-browser-profiles"
 PROFILE = "JuejinProfile"
@@ -161,7 +164,7 @@ def fetch(user_id: str = "", limit: int = 20) -> dict:
     """起一次 headless Chromium 读登录 cookie，再采集（Chromium 负责 cookie 解密）。"""
     from playwright.sync_api import sync_playwright
 
-    profile = BROWSER_PROFILES / PROFILE
+    profile = account_registry.active_path("juejin", BROWSER_PROFILES / PROFILE)
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
             str(profile), headless=True, locale="zh-CN",

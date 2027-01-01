@@ -4,12 +4,14 @@ import {
   accountWhoami, logoutAccount, submitLoginSms,
   saveCredentials, getCredentials, startMpLogin, mpLoginStatus,
 } from '../lib/api';
-import type { AccountItem, AccountWhoami } from '../lib/api';
+import type { AccountItem, AccountWhoami, PersonaItem } from '../lib/api';
 import { getWhoamiCache, setWhoamiCache, verifyStale } from '../lib/whoami';
-import { IconRefresh } from './icons';
+import { accountTitle } from '../lib/accounts';
+import AccountForm from './AccountForm';
+import { IconPlus, IconRefresh } from './icons';
 
 type QRState = {
-  platform: string;
+  platform: string;    // 账号标识
   name: string;
   state: string;       // starting | qr_ready | success | expired | error | unknown
   message: string;
@@ -41,8 +43,14 @@ function Avatar({ url, name }: { url?: string; name: string }) {
   return <div className="account-avatar account-avatar-fallback">{initial}</div>;
 }
 
-export default function AccountsPage() {
+// 画像筛选的特殊取值（画像名不允许以 _ 开头，不会撞名）
+const ALL = '';
+const UNBOUND = '_unbound';
+
+export default function AccountsPage({ personas }: { personas: PersonaItem[] }) {
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  const [filter, setFilter] = useState(ALL);
+  const [form, setForm] = useState<{ account?: AccountItem } | null>(null);
   const [err, setErr] = useState('');
   const [qr, setQr] = useState<QRState | null>(null);
   const [qrNonce, setQrNonce] = useState(0);   // 每次登录 +1，稳定缓存 key，避免每次轮询 img 闪烁
@@ -82,7 +90,7 @@ export default function AccountsPage() {
           setWhoami((w) => ({ ...w, [platform]: r }));
           setWhoamiCache(platform, r);
           setAccounts((list) => list.map((account) =>
-            account.platform === platform ? { ...account, loggedIn: r.loggedIn } : account));
+            account.id === platform ? { ...account, loggedIn: r.loggedIn } : account));
         }
       })
       .catch(() => {
@@ -108,14 +116,14 @@ export default function AccountsPage() {
         setAccounts(list);
         const targets = list
           .filter((a) => a.supported && a.backend !== 'biliup')
-          .map((a) => a.platform);
+          .map((a) => a.id);
         for (const account of list) {
-          const cached = getWhoamiCache()[account.platform];
+          const cached = getWhoamiCache()[account.id];
           if (cached && cached.loggedIn !== account.loggedIn) {
-            setWhoamiCache(account.platform, null);
+            setWhoamiCache(account.id, null);
             setWhoami((previous) => {
               const updated = { ...previous };
-              delete updated[account.platform];
+              delete updated[account.id];
               return updated;
             });
           }
@@ -125,7 +133,7 @@ export default function AccountsPage() {
           onUpdate: (platform, r) => {
             setWhoami((w) => ({ ...w, [platform]: r }));
             setAccounts((current) => current.map((account) =>
-              account.platform === platform ? { ...account, loggedIn: r.loggedIn } : account));
+              account.id === platform ? { ...account, loggedIn: r.loggedIn } : account));
           },
         });
       })
@@ -180,10 +188,10 @@ export default function AccountsPage() {
 
   // 凭证式（公众号）：打开 AppID/AppSecret 表单
   const openCred = useCallback((a: AccountItem) => {
-    setCred({ platform: a.platform, name: a.name });
+    setCred({ platform: a.id, name: a.label || a.name });
     setCredForm({ appId: '', appSecret: '', author: '' });
     setCredMsg(''); setCredErr('');
-    getCredentials(a.platform)
+    getCredentials(a.id)
       .then((c) => { if (aliveRef.current && c.configured) setCredMsg(`已配置：AppID ${c.appIdMasked}`); })
       .catch(() => { /* 未配置，忽略 */ });
   }, []);
@@ -217,17 +225,17 @@ export default function AccountsPage() {
     const sequence = ++qrRequest.current;
     stopPoll();
     setErr('');
-    whoamiRequests.current[a.platform] = (whoamiRequests.current[a.platform] || 0) + 1;
-    setWhoamiCache(a.platform, null);
+    whoamiRequests.current[a.id] = (whoamiRequests.current[a.id] || 0) + 1;
+    setWhoamiCache(a.id, null);
     setTerminalMsg('');
-    setBusy(a.platform);
+    setBusy(a.id);
     setSmsCode(''); setSmsErr('');
-    qrPlatformRef.current = a.platform;
+    qrPlatformRef.current = a.id;
     setQrNonce((n) => n + 1);
-    setQr({ platform: a.platform, name: a.name, state: 'starting',
+    setQr({ platform: a.id, name: accountTitle(a), state: 'starting',
             message: '正在启动浏览器并准备二维码…', qr: '' });
     try {
-      const res = await startLogin(a.platform);
+      const res = await startLogin(a.id);
       if (!aliveRef.current || qrRequest.current !== sequence) return;
       if (res.mode === 'terminal') {
         setQr(null);
@@ -235,7 +243,7 @@ export default function AccountsPage() {
         return;
       }
       if (res.mode === 'credentials') { setQr(null); openCred(a); return; }
-      setQr({ platform: a.platform, name: a.name, state: res.state || 'starting',
+      setQr({ platform: a.id, name: accountTitle(a), state: res.state || 'starting',
               message: res.message || '', qr: res.qr || '', qrTs: res.qrTs });
       stopPoll();
       let polling = false;
@@ -253,7 +261,7 @@ export default function AccountsPage() {
         }
         polling = true;
         try {
-          const s = await loginStatus(a.platform);
+          const s = await loginStatus(a.id);
           if (!aliveRef.current || qrRequest.current !== sequence) return;
           failures = 0;
           setQr((prev) => prev && ({ ...prev, state: s.state, message: s.message, qr: s.qr, qrTs: s.qrTs }));
@@ -262,9 +270,9 @@ export default function AccountsPage() {
             stopPoll();
             if (s.state === 'success') {
               setAccounts((list) => list.map((account) =>
-                account.platform === a.platform ? { ...account, loggedIn: true } : account));
-              setWhoamiCache(a.platform, null);
-              runWhoami(a.platform);
+                account.id === a.id ? { ...account, loggedIn: true } : account));
+              setWhoamiCache(a.id, null);
+              runWhoami(a.id);
             }
           }
         } catch {
@@ -294,15 +302,15 @@ export default function AccountsPage() {
     const sequence = ++qrRequest.current;
     stopPoll();
     setErr('');
-    setBusy(a.platform + ':mp');
+    setBusy(a.id + ':mp');
     setSmsCode(''); setSmsErr('');
     setQrNonce((n) => n + 1);
-    setQr({ platform: a.platform, name: a.name + ' · 后台取数', state: 'starting',
+    setQr({ platform: a.id, name: accountTitle(a) + ' · 后台取数', state: 'starting',
             message: '正在启动浏览器并准备二维码…', qr: '' });
     try {
-      const res = await startMpLogin(a.platform);
+      const res = await startMpLogin(a.id);
       if (!aliveRef.current || qrRequest.current !== sequence) return;
-      setQr({ platform: a.platform, name: a.name + ' · 后台取数', state: res.state || 'starting',
+      setQr({ platform: a.id, name: accountTitle(a) + ' · 后台取数', state: res.state || 'starting',
               message: res.message || '', qr: res.qr || '', qrTs: res.qrTs });
       stopPoll();
       let polling = false;
@@ -320,7 +328,7 @@ export default function AccountsPage() {
         }
         polling = true;
         try {
-          const s = await mpLoginStatus(a.platform);
+          const s = await mpLoginStatus(a.id);
           if (!aliveRef.current || qrRequest.current !== sequence) return;
           failures = 0;
           setQr((prev) => prev && ({ ...prev, state: s.state, message: s.message, qr: s.qr, qrTs: s.qrTs }));
@@ -330,10 +338,10 @@ export default function AccountsPage() {
             if (s.state === 'success') {
               // 像快手一样“内存态立即翻”：wechat-oa 的 effLoggedIn 只看 a.loggedIn，这里直接把它乐观置 true，
               // 卡片瞬间变「已登录」，不必等 load() 那趟网络往返（后面 load() 再对账兜底）。
-              setAccounts((list) => list.map((x) => x.platform === a.platform ? { ...x, loggedIn: true } : x));
-              setWhoami((w) => { const n = { ...w }; delete n[a.platform]; return n; });
-              setWhoamiCache(a.platform, null);
-              runWhoami(a.platform);
+              setAccounts((list) => list.map((x) => x.id === a.id ? { ...x, loggedIn: true } : x));
+              setWhoami((w) => { const n = { ...w }; delete n[a.id]; return n; });
+              setWhoamiCache(a.id, null);
+              runWhoami(a.id);
               load();
             }
           }
@@ -360,14 +368,14 @@ export default function AccountsPage() {
   }, [stopPoll, runWhoami, load]);
 
   const handleLogout = useCallback(async (a: AccountItem) => {
-    if (!window.confirm(`确定退出「${a.name}」的登录？登录态将被清除，下次发布需重新扫码。`)) return;
-    setLogoutBusy(a.platform);
+    if (!window.confirm(`确定退出「${accountTitle(a)}」的登录？登录态将被清除，下次发布需重新扫码。`)) return;
+    setLogoutBusy(a.id);
     try {
-      await logoutAccount(a.platform);
+      await logoutAccount(a.id);
       // 内存态立即翻未登录（同登录路径），不等 load() 回来
-      setAccounts((list) => list.map((x) => x.platform === a.platform ? { ...x, loggedIn: false } : x));
-      setWhoami((w) => { const n = { ...w }; delete n[a.platform]; return n; });
-      setWhoamiCache(a.platform, null);
+      setAccounts((list) => list.map((x) => x.id === a.id ? { ...x, loggedIn: false } : x));
+      setWhoami((w) => { const n = { ...w }; delete n[a.id]; return n; });
+      setWhoamiCache(a.id, null);
       load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : '退出登录失败');
@@ -378,43 +386,74 @@ export default function AccountsPage() {
 
   // 卡片真实登录态：whoami 权威（已返回则以它为准，自愈假阳性），否则用后端 last-known。
   const effLoggedIn = (a: AccountItem): boolean => {
-    const w = whoami[a.platform];
+    const w = whoami[a.id];
     if (w && w !== 'loading') return w.loggedIn;
     return a.loggedIn;
   };
 
   const badge = (a: AccountItem) => {
     if (!a.supported) return <span className="badge">待重写</span>;
-    if (whoami[a.platform] === 'loading') return <span className="badge">校验中…</span>;
+    if (whoami[a.id] === 'loading') return <span className="badge">校验中…</span>;
     if (effLoggedIn(a)) return <span className="badge badge-ok">✓ 已登录</span>;
     return <span className="badge">未登录</span>;
   };
+
+  const platforms = accounts.filter((a) => a.isDefault && a.supported);
+  const boundTo = (name: string) => accounts.filter((a) => a.personas.includes(name));
+  const filters = [
+    { key: ALL, label: '全部', count: accounts.length },
+    ...personas.map((p) => ({ key: p.name, label: p.name, count: boundTo(p.name).length })),
+    { key: UNBOUND, label: '未绑定画像', count: accounts.filter((a) => a.personas.length === 0).length },
+  ];
+  // 正在看的画像被删掉后回到「全部」
+  const active = filters.some((f) => f.key === filter) ? filter : ALL;
+  const shown = active === ALL ? accounts
+    : active === UNBOUND ? accounts.filter((a) => a.personas.length === 0)
+      : boundTo(active);
 
   return (
     <div className="accounts-page">
       <div className="page-head">
         <div>
           <h1 className="page-title">账号登录</h1>
-          <p className="page-subtitle">管理平台账号及登录状态。</p>
+          <p className="page-subtitle">同一平台可以有多个账号；一个画像能用多个账号，一个账号也能给多个画像用。</p>
         </div>
-        <button className="btn btn-sm" onClick={load}><IconRefresh size={14} /> 刷新</button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn-sm" onClick={load}><IconRefresh size={14} /> 刷新</button>
+          <button className="btn btn-sm btn-primary" disabled={platforms.length === 0}
+            onClick={() => setForm({})}><IconPlus size={14} /> 添加账号</button>
+        </div>
       </div>
       <div className="accounts-notice">按平台通过扫码或浏览器窗口登录，登录状态保存在本地。若登录页面无法显示，请检查网络或代理环境。</div>
+
+      <div className="account-filters" role="group" aria-label="按画像查看">
+        <span>按画像查看</span>
+        {filters.map((f) => (
+          <button key={f.key} className={`chip ${active === f.key ? 'active' : ''}`}
+            aria-pressed={active === f.key} onClick={() => setFilter(f.key)}>{f.label} {f.count}</button>
+        ))}
+      </div>
 
       {err && <div style={{ color: 'var(--red)', fontSize: 13, marginTop: 12 }}>{err}</div>}
       {terminalMsg && (
         <div className="card" style={{ padding: 13, fontSize: 13, marginTop: 14 }}>{terminalMsg}</div>
       )}
 
+      {accounts.length > 0 && shown.length === 0 && (
+        <div className="dash-empty">
+          {active === UNBOUND ? '所有账号都绑定了画像。'
+            : `「${active}」还没有绑定账号。可以点「添加账号」，或在「全部」里给已有账号绑定这个画像。`}
+        </div>
+      )}
       <div className="accounts-grid">
-        {accounts.map((a) => {
-          const w = whoami[a.platform];
+        {shown.map((a) => {
+          const w = whoami[a.id];
           const info = w && w !== 'loading' ? w : null;
           const logged = effLoggedIn(a);
           return (
-            <div key={a.platform} className="card account-card" style={{ opacity: a.supported ? 1 : 0.6 }}>
+            <div key={a.id} className="card account-card" style={{ opacity: a.supported ? 1 : 0.6 }}>
               <div className="account-card-head">
-                <span className="account-card-name">{a.name}</span>
+                <span className="account-card-name">{accountTitle(a)}</span>
                 {badge(a)}
               </div>
 
@@ -428,27 +467,36 @@ export default function AccountsPage() {
                 <div className="account-card-note">{a.note ? a.note : `后端：${a.name}`}</div>
               )}
 
+              <button className="account-binding" onClick={() => setForm({ account: a })}
+                aria-label={`设置 ${accountTitle(a)} 的备注名和绑定画像`}>
+                <span className="account-personas">
+                  {a.personas.length === 0 ? '未绑定画像'
+                    : a.personas.map((name) => <span key={name} className="badge badge-accent">{name}</span>)}
+                </span>
+                <span>设置</span>
+              </button>
+
               <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
                 {logged ? (
                   <>
                     <button className="btn btn-sm" style={{ flex: 1 }}
-                      disabled={busy === a.platform || busy === a.platform + ':mp' || w === 'loading'}
-                      onClick={() => runWhoami(a.platform)}>
+                      disabled={busy === a.id || busy === a.id + ':mp' || w === 'loading'}
+                      onClick={() => runWhoami(a.id)}>
                       {w === 'loading' ? '校验中…' : '校验账号'}
                     </button>
                     <button className="btn btn-sm btn-ghost" style={{ flex: 1 }}
-                      disabled={logoutBusy === a.platform}
+                      disabled={logoutBusy === a.id}
                       onClick={() => handleLogout(a)}>
-                      {logoutBusy === a.platform ? '退出中…' : '退出登录'}
+                      {logoutBusy === a.id ? '退出中…' : '退出登录'}
                     </button>
                   </>
                 ) : (
                   // 公众号与其它平台统一：都走扫码登录（公众号扫的是后台会话，用于发布+数据）
                   <button
                     className={`btn btn-block ${a.supported ? 'btn-primary' : ''}`}
-                    disabled={!a.supported || busy === a.platform || busy === a.platform + ':mp'}
+                    disabled={!a.supported || busy === a.id || busy === a.id + ':mp'}
                     onClick={() => (a.backend === 'wechat-oa' ? handleMpLogin(a) : handleLogin(a))}>
-                    {(busy === a.platform || busy === a.platform + ':mp') ? '启动中…' : '登录'}
+                    {(busy === a.id || busy === a.id + ':mp') ? '启动中…' : '登录'}
                   </button>
                 )}
               </div>
@@ -456,6 +504,14 @@ export default function AccountsPage() {
           );
         })}
       </div>
+
+      {form && (
+        <AccountForm account={form.account} platforms={platforms} personas={personas.map((p) => p.name)}
+          initialPersonas={active === ALL || active === UNBOUND ? [] : [active]}
+          onClose={() => setForm(null)}
+          onSaved={() => { setForm(null); load(); }}
+          onDeleted={(id) => { setWhoamiCache(id, null); setForm(null); load(); }} />
+      )}
 
       {qr && (
         <div className="overlay" onClick={closeQr}>

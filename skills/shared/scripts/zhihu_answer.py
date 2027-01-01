@@ -28,6 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import content_guard  # noqa: E402  出站内容安全闸门
 
 # PROJECT_ROOT：优先 EASEL_ROOT env（gateway/CLI/web 注入），否则按 __file__ 上溯。
@@ -257,7 +258,7 @@ def publish_answer(question_url: str, content: str, headed: bool = False, dry_ru
 
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
-            str(PROFILE_DIR),
+            str(account_registry.active_path("zhihu", PROFILE_DIR)),
             headless=not headed,
             args=LAUNCH_ARGS,
             viewport={"width": 1280, "height": 900},

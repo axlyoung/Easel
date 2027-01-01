@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import login_state  # noqa: E402
 
 # TV 端 appkey/appsec（公开，biliup-rs 同款）——TV 登录才返回 token_info（app 刷新令牌），
@@ -128,8 +129,9 @@ def _write_cookie(data: dict, cookie_file: Path) -> None:
 
 
 def cmd_login(a) -> int:
-    qr_out = Path(a.qr_out).expanduser() if a.qr_out else DEFAULT_QR_OUT
-    cookie_file = Path(a.cookie).expanduser() if a.cookie else DEFAULT_COOKIE
+    qr_out = Path(a.qr_out).expanduser() if a.qr_out \
+        else account_registry.active_path("bilibili", DEFAULT_QR_OUT)
+    cookie_file = account_registry.active_bili_cookie(a.cookie)
     sf = getattr(a, "status_file", None)
     timeout_s = a.timeout or 180
     login_state.write_status(sf, "starting")
@@ -189,7 +191,7 @@ def _api(url: str, cookie: str, timeout: int = 15) -> dict:
 def cmd_whoami(a) -> int:
     """真校验登录态 + 昵称/头像（调 B站 nav API），输出单行 JSON（供 Web 后端解析）。"""
     result = {"loggedIn": False, "name": "", "avatar": ""}
-    cookie_file = Path(a.cookie).expanduser() if a.cookie else DEFAULT_COOKIE
+    cookie_file = account_registry.active_bili_cookie(a.cookie)
     cookie, _mid = _load_cookie(cookie_file)
     if cookie:
         try:
@@ -205,7 +207,7 @@ def cmd_whoami(a) -> int:
 
 def cmd_stats(a) -> int:
     """抓 B站创作数据（粉丝/关注/获赞/总播放/投稿数），输出单行 JSON（对齐 account_stats 结构）。"""
-    cookie_file = Path(a.cookie).expanduser() if a.cookie else DEFAULT_COOKIE
+    cookie_file = account_registry.active_bili_cookie(a.cookie)
     cookie, mid = _load_cookie(cookie_file)
     r = {"platform": "bilibili", "name": "B站", "nickname": "", "loggedIn": False,
          "followers": None, "likes": None, "following": None, "posts": None,

@@ -29,6 +29,7 @@ BROWSER_PROFILES = Path.home() / ".easel-browser-profiles"
 PROFILE = "TwitterXProfile"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 
 
 def _launch_kwargs() -> dict:
@@ -128,7 +129,7 @@ def fetch(handle: str = "") -> dict:
     if handle and not re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle):
         raise ValueError("X handle must contain 1–15 letters, digits or underscores")
 
-    profile = BROWSER_PROFILES / PROFILE
+    profile = account_registry.active_path("twitter-x", BROWSER_PROFILES / PROFILE)
     result = {"platform": "twitter-x", "name": "推特 X", "nickname": "",
               "loggedIn": False, "followers": None, "likes": None,
               "following": None, "posts": None, "metrics": [], "notes": [],

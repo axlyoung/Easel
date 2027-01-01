@@ -20,6 +20,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 ANALYTICS_DIR = PROJECT_ROOT / "outputs" / "_analytics"
 # 分层保留：近 KEEP_FULL_DAYS 天全部变化一条不丢；90~DAILY_DAYS 天每天≤1条；更老每周≤1条。
@@ -281,7 +284,7 @@ def growth_windows(history: list[dict], current: dict) -> dict:
 
 
 def _history_path(platform: str) -> Path:
-    return ANALYTICS_DIR / f"{platform}.jsonl"
+    return account_registry.active_path(platform, ANALYTICS_DIR / f"{platform}.jsonl")
 
 
 def load_history(platform: str) -> list[dict]:
@@ -360,7 +363,7 @@ def record_snapshot(platform: str, snap: dict) -> None:
 # --------------------------------------------------------------------------- #
 def _profile_dir(platform: str, base: str | None) -> Path:
     root = Path(base).expanduser() if base else Path.home() / ".easel-browser-profiles"
-    return root / PLATFORMS[platform]["profile"]
+    return account_registry.active_path(platform, root / PLATFORMS[platform]["profile"])
 
 
 def _proxy(platform: str, explicit: str | None, disable: bool | None) -> str | None:

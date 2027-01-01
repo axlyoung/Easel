@@ -9,6 +9,7 @@ import type {
 } from '../lib/api';
 import type { Page } from './Sidebar';
 import { getWhoamiCache, verifyStale } from '../lib/whoami';
+import { accountTitle } from '../lib/accounts';
 import ContentPanel from './ContentPanel';
 import {
   IconFire, IconCalendar, IconOutputs, IconChat, IconSkills, IconAccounts,
@@ -54,7 +55,7 @@ export default function DashboardPage({ persona, onNavigate, onUseTopic }: Dashb
     try {
       const cache = JSON.parse(localStorage.getItem('easel_analytics') || '{}') as Record<string, AccountAnalytics | 'loading' | 'error'>;
       return Object.fromEntries(Object.entries(cache).filter(([platform, value]) =>
-        value && typeof value === 'object' && value.platform === platform
+        value && typeof value === 'object' && value.platform === platform.split('--')[0]
         && typeof value.loggedIn === 'boolean'));
     } catch { return {}; }
   });
@@ -79,13 +80,13 @@ export default function DashboardPage({ persona, onNavigate, onUseTopic }: Dashb
     fetchAnalyticsPlatforms().then((ps) => {
       setAnaPlats(ps);
       const cache = getWhoamiCache();
-      const isLog = (p: AnalyticsPlatform) => p.loggedIn || !!cache[p.platform]?.loggedIn;
+      const isLog = (p: AnalyticsPlatform) => p.loggedIn || !!cache[p.id]?.loggedIn;
       const first = ps.find(isLog);
-      if (first) setAnaSel((s) => s || first.platform);
+      if (first) setAnaSel((s) => s || first.id);
       // 开页后台自愈：对非 API 式的归因平台真校验（whoami），刷新登录态；
       // B 站走 cookie、公众号走凭证/官方 API 判定，都不起浏览器。
       const API_BASED = new Set(['bilibili', 'wechat-oa']);
-      verifyStale(ps.filter((p) => !API_BASED.has(p.platform)).map((p) => p.platform), {
+      verifyStale(ps.filter((p) => !API_BASED.has(p.platform)).map((p) => p.id), {
         alive: () => aliveRef.current,
         onUpdate: (platform, r) => {
           setWhoamiMap((m) => ({ ...m, [platform]: r }));
@@ -245,7 +246,7 @@ export default function DashboardPage({ persona, onNavigate, onUseTopic }: Dashb
             )}
           </div>}>
           {(() => {
-            const logged = anaPlats.filter((p) => p.loggedIn || whoamiMap[p.platform]?.loggedIn);
+            const logged = anaPlats.filter((p) => p.loggedIn || whoamiMap[p.id]?.loggedIn);
             if (anaPlats.length === 0) return <div className="dash-empty">加载中 / 需配置代理</div>;
             if (logged.length === 0) {
               return (
@@ -262,8 +263,8 @@ export default function DashboardPage({ persona, onNavigate, onUseTopic }: Dashb
               <>
                 <div className="ana-plats">
                   {logged.map((p) => (
-                    <button key={p.platform} className={`chip ${anaSel === p.platform ? 'active' : ''}`}
-                      onClick={() => runAna(p.platform)}>{p.name}</button>
+                    <button key={p.id} className={`chip ${anaSel === p.id ? 'active' : ''}`}
+                      onClick={() => runAna(p.id)}>{accountTitle(p)}</button>
                   ))}
                 </div>
                 {!d && <div className="dash-empty">点上方平台查看该账号数据</div>}

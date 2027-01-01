@@ -38,6 +38,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import login_state  # noqa: E402
 import login_qr
 import login_transport
@@ -580,7 +581,7 @@ def _steps_key_for(cfg: dict, media: str | None) -> str:
 
 def _profile_dir(platform: str, base: str | None) -> Path:
     root = Path(base).expanduser() if base else Path.home() / ".easel-browser-profiles"
-    return root / PLATFORMS[platform]["profile"]
+    return account_registry.active_path(platform, root / PLATFORMS[platform]["profile"])
 
 
 def cmd_platforms(_a) -> int:
@@ -1733,8 +1734,9 @@ def cmd_login_qr(a) -> int:
     profile = _profile_dir(a.platform, a.profile_base)
     profile.mkdir(parents=True, exist_ok=True)
     root = Path(__file__).resolve().parents[3] / "outputs" / "_login"
-    qr_out = Path(a.qr_out).expanduser() if a.qr_out else root / f"{a.platform}.png"
-    sf = a.status_file or str(root / f"{a.platform}.json")
+    qr_out = Path(a.qr_out).expanduser() if a.qr_out \
+        else account_registry.active_path(a.platform, root / f"{a.platform}.png")
+    sf = a.status_file or str(account_registry.active_path(a.platform, root / f"{a.platform}.json"))
     timeout_s = a.timeout or 180
     # 窗口登录：平台配置（X 无扫码）或显式 --headed 都弹有头窗口
     window_mode = cfg.get("login_mode") == "window" or bool(getattr(a, "headed", False))

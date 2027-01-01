@@ -28,6 +28,7 @@ else:
     import fcntl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402  多账号：按 EASEL_ACCOUNT 定位登录态
 import login_qr  # noqa: E402
 import login_state  # noqa: E402
 
@@ -58,7 +59,7 @@ def _die(msg, code=1):
 
 def _profile_dir(base):
     root = Path(base).expanduser() if base else Path.home() / ".easel-browser-profiles"
-    return root / PROFILE_NAME
+    return account_registry.active_path("wechat-oa", root / PROFILE_NAME)
 
 
 _IMG_OK = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
@@ -333,7 +334,7 @@ def cmd_login(a):
 def _run_login(a):
     from playwright.sync_api import sync_playwright
     status = a.status_file
-    qr_out = a.qr_out or str(LOGIN_DIR / "wechat-oa-mp.png")
+    qr_out = a.qr_out or str(account_registry.active_path("wechat-oa", LOGIN_DIR / "wechat-oa-mp.png"))
     login_state.write_status(status, "starting", "启动 mp 后台登录…")
     with sync_playwright() as p:
         ctx = _launch(p, a.headed, a.profile_base, _proxy(a.proxy, a.no_proxy))

@@ -330,6 +330,7 @@ TOUTIAO_SCRIPTS = PROJECT_ROOT / "skills" / "builtin" / "skill-toutiao-publisher
 if str(SHARED_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SHARED_SCRIPTS))
 
+import account_registry
 from model_registry import model_group
 
 BROWSER_PROFILES = Path.home() / ".easel-browser-profiles"
@@ -380,7 +381,12 @@ WECHAT_SKILL_DIR = PROJECT_ROOT / "skills" / "builtin" / "skill-wechat-publisher
 WECHAT_SKILL_SCRIPTS = WECHAT_SKILL_DIR / "scripts"
 WECHAT_PUBLISH_SCRIPT = WECHAT_SKILL_SCRIPTS / "publish.py"
 WECHAT_CONFIG_YAML = WECHAT_SKILL_DIR / "wechat-publisher.yaml"
-WECHAT_WEB_ACCOUNT = "web"   # web 端配置写入/读取的账号 key
+WECHAT_WEB_ACCOUNT = "web"   # web 端配置写入/读取的账号 key（追加的公众号带后缀，见 _wechat_key）
+
+
+def _wechat_key(account: str = "wechat-oa") -> str:
+    """账号标识 → wechat-publisher.yaml 里的账号 key。"""
+    return account_registry.path_for(account, Path(WECHAT_WEB_ACCOUNT)).name
 
 
 def _wechat_load_yaml() -> dict:
@@ -395,26 +401,28 @@ def _wechat_load_yaml() -> dict:
         return {}
 
 
-def _wechat_web_account() -> dict:
-    """返回 web 端配置的公众号账号（accounts.web），无则空 dict。"""
+def _wechat_web_account(account: str = "wechat-oa") -> dict:
+    """返回 web 端给该账号配置的公众号凭证，无则空 dict。"""
     cfg = _wechat_load_yaml()
     accts = cfg.get("accounts") if isinstance(cfg.get("accounts"), dict) else {}
-    acc = accts.get(WECHAT_WEB_ACCOUNT)
+    acc = accts.get(_wechat_key(account))
     return acc if isinstance(acc, dict) else {}
 
 
-def _wechat_has_credentials() -> bool:
-    acc = _wechat_web_account()
+def _wechat_has_credentials(account: str = "wechat-oa") -> bool:
+    acc = _wechat_web_account(account)
     return bool(acc.get("app_id") and acc.get("app_secret"))
 
 
-def _wechat_save_credentials(app_id: str, app_secret: str, name: str = "", author: str = "") -> None:
-    """把 AppID/AppSecret 写入 wechat-publisher.yaml 的 accounts.web（原子写，保留其它账号）。"""
+def _wechat_save_credentials(app_id: str, app_secret: str, name: str = "", author: str = "",
+                             account: str = "wechat-oa") -> None:
+    """把 AppID/AppSecret 写入 wechat-publisher.yaml 的该账号（原子写，保留其它账号）。"""
     import yaml
+    key = _wechat_key(account)
     cfg = _wechat_load_yaml()
     if not isinstance(cfg.get("accounts"), dict):
         cfg["accounts"] = {}
-    acc = cfg["accounts"].get(WECHAT_WEB_ACCOUNT)
+    acc = cfg["accounts"].get(key)
     if not isinstance(acc, dict):
         acc = {}
     acc["name"] = name or acc.get("name") or "微信公众号"
@@ -423,23 +431,25 @@ def _wechat_save_credentials(app_id: str, app_secret: str, name: str = "", autho
     if author:
         acc["author"] = author
     acc.setdefault("author", "")
-    cfg["accounts"][WECHAT_WEB_ACCOUNT] = acc
-    # web 账号存在即设为默认，方便 CLI 直接用
-    cfg.setdefault("default", WECHAT_WEB_ACCOUNT)
+    cfg["accounts"][key] = acc
+    # web 账号存在即设为默认，方便 CLI 直接用；追加的公众号要显式指定，不当默认
+    if key == WECHAT_WEB_ACCOUNT:
+        cfg.setdefault("default", key)
     WECHAT_CONFIG_YAML.parent.mkdir(parents=True, exist_ok=True)
     tmp = WECHAT_CONFIG_YAML.with_suffix(".yaml.tmp")
     tmp.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     os.replace(tmp, WECHAT_CONFIG_YAML)
 
 
-def _wechat_clear_credentials() -> None:
-    """删除 accounts.web 及其 token 缓存。"""
+def _wechat_clear_credentials(account: str = "wechat-oa") -> None:
+    """删除该账号的凭证及其 token 缓存。"""
     import yaml
+    key = _wechat_key(account)
     cfg = _wechat_load_yaml()
     accts = cfg.get("accounts")
-    if isinstance(accts, dict) and WECHAT_WEB_ACCOUNT in accts:
-        accts.pop(WECHAT_WEB_ACCOUNT, None)
-        if cfg.get("default") == WECHAT_WEB_ACCOUNT:
+    if isinstance(accts, dict) and key in accts:
+        accts.pop(key, None)
+        if cfg.get("default") == key:
             cfg["default"] = next(iter(accts), "") if accts else ""
         try:
             tmp = WECHAT_CONFIG_YAML.with_suffix(".yaml.tmp")
@@ -447,7 +457,7 @@ def _wechat_clear_credentials() -> None:
             os.replace(tmp, WECHAT_CONFIG_YAML)
         except Exception:
             pass
-    for cache in (WECHAT_SKILL_SCRIPTS / f".token_cache_{WECHAT_WEB_ACCOUNT}.json",
+    for cache in (WECHAT_SKILL_SCRIPTS / f".token_cache_{key}.json",
                   WECHAT_SKILL_SCRIPTS / ".token_cache.json"):
         try:
             cache.unlink()
@@ -455,8 +465,8 @@ def _wechat_clear_credentials() -> None:
             pass
 
 
-def _wechat_verify_token() -> tuple[bool, str]:
-    """用当前 accounts.web 凭证调官方 token 接口验证。返回 (ok, message)。
+def _wechat_verify_token(account: str = "wechat-oa") -> tuple[bool, str]:
+    """用该账号的凭证调官方 token 接口验证。返回 (ok, message)。
     在子进程里跑，避免把 skill 的 import 副作用带进 web 进程。"""
     code = (
         "import sys; sys.path.insert(0, %r)\n"
@@ -468,7 +478,7 @@ def _wechat_verify_token() -> tuple[bool, str]:
         "    print('OK' if t else 'EMPTY')\n"
         "except Exception as e:\n"
         "    print('ERR:' + str(e))\n"
-    ) % (str(WECHAT_SKILL_SCRIPTS), WECHAT_WEB_ACCOUNT)
+    ) % (str(WECHAT_SKILL_SCRIPTS), _wechat_key(account))
     try:
         proc = subprocess.run([sys.executable, "-c", code], cwd=str(WECHAT_SKILL_SCRIPTS),
                               env=_wechat_env(), capture_output=True, text=True, timeout=30)
@@ -1535,6 +1545,7 @@ async def api_persona_delete(name: str):
         raise HTTPException(404, "画像不存在")
     import shutil
     shutil.rmtree(pd)
+    account_registry.drop_persona(name)
     return {"ok": True, "deleted": name}
 
 
@@ -4869,12 +4880,40 @@ async def api_upload_local(
     return {"ok": True, "files": saved}
 
 
-def _write_login_marker(platform: str, state: str, message: str = '') -> None:
-    """回写登录标记 outputs/_login/<平台>.json（与 login_state.write_status 同格式，原子写）。
+def _account_runner(account: str) -> dict:
+    """账号标识 → 所属平台的登录配置（附 platform）。平台或账号不存在即 404。"""
+    platform, separator, _suffix = account.partition('--')
+    cfg = LOGIN_RUNNERS.get(platform)
+    if not cfg:
+        raise HTTPException(404, '未知平台')
+    if separator:
+        try:
+            account_registry.get(account)
+        except account_registry.AccountError as error:
+            raise HTTPException(404, str(error)) from error
+    return {**cfg, 'platform': platform}
+
+
+def _account_env(env: dict[str, str], account: str) -> dict[str, str]:
+    """告诉脚本子进程用哪个账号的登录态（见 account_registry.active_account）。"""
+    return {**env, account_registry.ENV_ACCOUNT: account}
+
+
+def _bili_cookie(account: str) -> Path:
+    return account_registry.path_for(account, PROJECT_ROOT / 'cookies.json')
+
+
+def _mp_key(account: str) -> str:
+    """公众号后台扫码登录的进程 / 状态文件名。"""
+    return account_registry.path_for(account, Path('wechat-oa-mp')).name
+
+
+def _write_login_marker(account: str, state: str, message: str = '') -> None:
+    """回写登录标记 outputs/_login/<账号标识>.json（与 login_state.write_status 同格式，原子写）。
     whoami 真校验确认已登录后调用 → _account_logged_in 的快速路径此后自愈并持久。"""
     LOGIN_DIR.mkdir(parents=True, exist_ok=True)
     data = {"state": state, "message": message, "qr": "", "ts": int(time.time())}
-    st = LOGIN_DIR / f'{platform}.json'
+    st = LOGIN_DIR / f'{account}.json'
     tmp = st.with_suffix('.json.tmp')
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
@@ -4886,7 +4925,7 @@ def _write_login_marker(platform: str, state: str, message: str = '') -> None:
             pass
 
 
-def _account_logged_in(platform: str, cfg: dict) -> bool:
+def _account_logged_in(account: str, cfg: dict) -> bool:
     """尽力判断某平台是否已登录。
     浏览器平台的登录态只有启动浏览器才真能知道（profile 里总有 Cookies 文件，存在≠已登录，
     会误报），故这里只信「本流程最近一次登录成功」——即 status.json == success。
@@ -4895,16 +4934,16 @@ def _account_logged_in(platform: str, cfg: dict) -> bool:
     if backend == 'unsupported':
         return False
     if backend == 'biliup':
-        return (PROJECT_ROOT / 'cookies.json').is_file()
+        return _bili_cookie(account).is_file()
     if backend == 'wechat-oa':
         # 发布+数据都走「后台会话」→ 以 mp 后台登录成功为准；AppID 凭证作为兜底（旧配置）
         try:
-            if _mp_login_status().get('state') == 'success':
+            if _mp_login_status(account).get('state') == 'success':
                 return True
         except Exception:
             pass
-        return _wechat_has_credentials()
-    st = LOGIN_DIR / f'{platform}.json'
+        return _wechat_has_credentials(account)
+    st = LOGIN_DIR / f'{account}.json'
     if st.is_file():
         try:
             return json.loads(st.read_text(encoding="utf-8")).get('state') == 'success'
@@ -4913,9 +4952,9 @@ def _account_logged_in(platform: str, cfg: dict) -> bool:
     return False
 
 
-def _login_status(platform: str) -> dict:
+def _login_status(account: str) -> dict:
     """读登录状态文件 + 二维码是否就绪。"""
-    st = LOGIN_DIR / f'{platform}.json'
+    st = LOGIN_DIR / f'{account}.json'
     data = {'state': 'unknown', 'message': ''}
     if st.is_file():
         try:
@@ -4925,14 +4964,14 @@ def _login_status(platform: str) -> dict:
             pass
     # A runner that exits before writing its status must become an actionable error,
     # never the ambiguous ``unknown`` state shown as an endless spinner in the UI.
-    proc = LOGIN_PROCESSES.get(platform)
+    proc = LOGIN_PROCESSES.get(account)
     if data['state'] not in ('success', 'expired', 'error') and proc is not None:
         code = proc.poll()
         if code is not None:
-            data = {'state': 'error', 'message': f'登录程序异常退出（退出码 {code}），请查看 outputs/_login/{platform}.log'}
-    qr = LOGIN_DIR / f'{platform}.png'
+            data = {'state': 'error', 'message': f'登录程序异常退出（退出码 {code}），请查看 outputs/_login/{account}.log'}
+    qr = LOGIN_DIR / f'{account}.png'
     if data['state'] in ('qr_ready', 'window_login') and qr.is_file():
-        data['qr'] = f'_login/{platform}.png'
+        data['qr'] = f'_login/{account}.png'
         try:
             data['qrTs'] = qr.stat().st_mtime_ns // 1_000_000
         except OSError:
@@ -4943,51 +4982,107 @@ def _login_status(platform: str) -> dict:
     return data
 
 
+def _runner_accounts() -> list[tuple[dict, dict]]:
+    """(账号, 平台配置) 列表，按 LOGIN_RUNNERS 的平台顺序，同平台默认账号在前。"""
+    accounts = account_registry.list_accounts()
+    return [(item, cfg) for platform, cfg in LOGIN_RUNNERS.items()
+            for item in accounts if item['platform'] == platform]
+
+
+def _account_payload(item: dict, cfg: dict) -> dict:
+    return {**item, 'name': cfg['name'], 'backend': cfg['backend'],
+            'supported': cfg['backend'] != 'unsupported',
+            'loggedIn': _account_logged_in(item['id'], cfg),
+            'note': cfg.get('note', '')}
+
+
+@app.exception_handler(account_registry.AccountError)
+async def _account_error(_request: Request, error: account_registry.AccountError):
+    return JSONResponse({'detail': str(error)}, status_code=400)
+
+
 @app.get("/api/accounts")
 async def api_accounts():
-    return [
-        {'platform': pf, 'name': cfg['name'], 'backend': cfg['backend'],
-         'supported': cfg['backend'] != 'unsupported',
-         'loggedIn': _account_logged_in(pf, cfg),
-         'note': cfg.get('note', '')}
-        for pf, cfg in LOGIN_RUNNERS.items()
-    ]
+    return [_account_payload(item, cfg) for item, cfg in _runner_accounts()]
 
 
-@app.post("/api/login/{platform}")
-async def api_login_start(platform: str, restart: bool = False):
-    if platform not in LOGIN_RUNNERS:
-        raise HTTPException(404, '未知平台')
-    lock = _LOGIN_START_LOCKS.setdefault(platform, asyncio.Lock())
+class AccountCreateRequest(BaseModel):
+    platform: str
+    label: str = ''
+    personas: list[str] = Field(default_factory=list, max_length=200)
+
+
+class AccountUpdateRequest(BaseModel):
+    """不传的字段保持不变。"""
+    label: str | None = None
+    personas: list[str] | None = Field(default=None, max_length=200)
+
+
+def _check_personas(personas: list[str], already_bound: list[str]) -> None:
+    for name in personas:
+        if name not in already_bound and not profile_exists(name):
+            raise HTTPException(400, f'画像不存在：{name}')
+
+
+@app.post("/api/accounts")
+async def api_account_create(req: AccountCreateRequest):
+    """给平台再加一个账号；登录态独立保存，建好后照常点「登录」。"""
+    cfg = _account_runner(req.platform)
+    _check_personas(req.personas, [])
+    return _account_payload(account_registry.add(req.platform, req.label, req.personas), cfg)
+
+
+@app.patch("/api/accounts/{account}")
+async def api_account_update(account: str, req: AccountUpdateRequest):
+    """改备注名 / 绑定哪些画像（一个账号可绑多个画像，一个画像也可绑多个账号）。"""
+    cfg = _account_runner(account)
+    if req.personas is not None:
+        _check_personas(req.personas, account_registry.get(account)['personas'])
+    return _account_payload(account_registry.update(account, req.label, req.personas), cfg)
+
+
+@app.delete("/api/accounts/{account}")
+async def api_account_delete(account: str):
+    """删除追加的账号：先清登录态再注销。平台默认账号不能删。"""
+    _account_runner(account)
+    if account_registry.get(account)['isDefault']:
+        raise HTTPException(400, '平台的默认账号不能删除，可以退出登录')
+    result = await api_logout(account)
+    account_registry.remove(account)
+    return result
+
+
+@app.post("/api/login/{account}")
+async def api_login_start(account: str, restart: bool = False):
+    _account_runner(account)
+    lock = _LOGIN_START_LOCKS.setdefault(account, asyncio.Lock())
     async with lock:
-        return await _start_login(platform, restart)
+        return await _start_login(account, restart)
 
 
-async def _start_login(platform: str, restart: bool = False):
+async def _start_login(account: str, restart: bool = False):
     """启动后台登录并立即返回，二维码由前端状态轮询获取。"""
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg:
-        raise HTTPException(404, '未知平台')
+    cfg = _account_runner(account)
     backend = cfg['backend']
     if backend == 'unsupported':
         raise HTTPException(400, f"{cfg['name']} 暂不可用：{cfg.get('note', '')}")
     if backend == 'wechat-oa':
-        # 公众号不走扫码：前端应改用凭证表单提交到 /api/accounts/{platform}/credentials。
-        return {'mode': 'credentials', 'configured': _wechat_has_credentials(),
+        # 公众号不走扫码：前端应改用凭证表单提交到 /api/accounts/{account}/credentials。
+        return {'mode': 'credentials', 'configured': _wechat_has_credentials(account),
                 'message': '微信公众号请填写 AppID / AppSecret'}
-    existing = LOGIN_PROCESSES.get(platform)
+    existing = LOGIN_PROCESSES.get(account)
     if existing is not None and existing.poll() is None:
         if not restart:
-            return {'mode': 'qr', **_login_status(platform)}
+            return {'mode': 'qr', **_login_status(account)}
         try:
             existing.terminate()
             await asyncio.to_thread(existing.wait, timeout=8)
         except subprocess.TimeoutExpired:
             raise HTTPException(409, '上一次登录仍在退出，请稍后重试') from None
-        LOGIN_PROCESSES.pop(platform, None)
+        LOGIN_PROCESSES.pop(account, None)
     LOGIN_DIR.mkdir(parents=True, exist_ok=True)
-    qr = LOGIN_DIR / f'{platform}.png'
-    status = LOGIN_DIR / f'{platform}.json'
+    qr = LOGIN_DIR / f'{account}.png'
+    status = LOGIN_DIR / f'{account}.json'
     for f in (qr, status):
         try:
             f.unlink()
@@ -5000,9 +5095,9 @@ async def _start_login(platform: str, restart: bool = False):
         # B站：TV 端扫码登录 API 生成二维码 + 写 biliup cookie（biliup login 需真终端，前端用不了）
         cmd = [sys.executable, str(SHARED_SCRIPTS / 'bili_login.py'), 'login',
                '--qr-out', str(qr), '--status-file', str(status),
-               '--cookie', str(PROJECT_ROOT / 'cookies.json'), '--timeout', str(LOGIN_TIMEOUT)]
+               '--cookie', str(_bili_cookie(account)), '--timeout', str(LOGIN_TIMEOUT)]
     elif backend == 'douyin':
-        code_file = LOGIN_DIR / f'{platform}.code'
+        code_file = LOGIN_DIR / f'{account}.code'
         try:
             code_file.unlink()
         except OSError:
@@ -5025,11 +5120,11 @@ async def _start_login(platform: str, restart: bool = False):
             cmd.append('--headed')
     # 新登录开始 → 清掉旧的 whoami 缓存（登录前可能缓存了「未登录」），避免登录成功后仍读到旧结果
     with _WHOAMI_LOCK:
-        _WHOAMI_CACHE.pop(platform, None)
-        _WHOAMI_FAILURES.pop(platform, None)
-    log_path = LOGIN_DIR / f'{platform}.log'
+        _WHOAMI_CACHE.pop(account, None)
+        _WHOAMI_FAILURES.pop(account, None)
+    log_path = LOGIN_DIR / f'{account}.log'
     log_file = log_path.open('a', encoding='utf-8')
-    login_env = _proxy_env()
+    login_env = _account_env(_proxy_env(), account)
     login_env['PYTHONIOENCODING'] = 'utf-8'
     login_env['PYTHONUTF8'] = '1'
     try:
@@ -5037,25 +5132,24 @@ async def _start_login(platform: str, restart: bool = False):
                                 stdout=log_file, stderr=subprocess.STDOUT)
     finally:
         log_file.close()
-    LOGIN_PROCESSES[platform] = proc
-    s = _login_status(platform)
+    LOGIN_PROCESSES[account] = proc
+    s = _login_status(account)
     if s['state'] == 'unknown':
         s.update(state='starting', message='正在启动浏览器并准备二维码…')
     return {'mode': 'qr', **s}
 
 
-@app.get("/api/login/{platform}/status")
-async def api_login_status(platform: str):
-    if platform not in LOGIN_RUNNERS:
-        raise HTTPException(404, '未知平台')
-    s = _login_status(platform)
+@app.get("/api/login/{account}/status")
+async def api_login_status(account: str):
+    _account_runner(account)
+    s = _login_status(account)
     if s.get('state') == 'success':
         # 登录刚成功 → 清掉登录前缓存的「未登录」whoami 结果，令下次 whoami 重新真校验；
         # 否则卡片会因 WHOAMI_TTL(600s) 内的旧 false 持续显示「未登录」（本次视频号问题的根因）。
         # 只清缓存、不改任何登录/检测逻辑。
         with _WHOAMI_LOCK:
-            _WHOAMI_CACHE.pop(platform, None)
-            _WHOAMI_FAILURES.pop(platform, None)
+            _WHOAMI_CACHE.pop(account, None)
+            _WHOAMI_FAILURES.pop(account, None)
     return {'mode': 'qr', **s}
 
 
@@ -5063,20 +5157,19 @@ class SmsCodeRequest(BaseModel):
     code: str
 
 
-@app.post("/api/login/{platform}/sms")
-async def api_login_sms(platform: str, req: SmsCodeRequest):
+@app.post("/api/login/{account}/sms")
+async def api_login_sms(account: str, req: SmsCodeRequest):
     """回填短信验证码：写入 runner 轮询的一次性验证码文件（见 login_state.read_sms_code）。
 
     登录 runner 检测到风控短信墙时把状态置 sms_required，前端弹输入框，用户把手机
     收到的验证码提交到这里，runner 读走后填码提交，继续完成登录。
     """
-    if platform not in LOGIN_RUNNERS:
-        raise HTTPException(404, '未知平台')
+    _account_runner(account)
     code = ''.join(ch for ch in (req.code or '') if ch.isdigit())
     if not (4 <= len(code) <= 8):
         raise HTTPException(400, '验证码应为 4-8 位数字')
     LOGIN_DIR.mkdir(parents=True, exist_ok=True)
-    (LOGIN_DIR / f'{platform}.code').write_text(code, encoding='utf-8')
+    (LOGIN_DIR / f'{account}.code').write_text(code, encoding='utf-8')
     return {'ok': True}
 
 
@@ -5087,13 +5180,13 @@ class WechatCredentials(BaseModel):
     author: str = ''
 
 
-@app.get("/api/accounts/{platform}/credentials")
-async def api_get_credentials(platform: str):
+@app.get("/api/accounts/{account}/credentials")
+async def api_get_credentials(account: str):
     """读取凭证式平台（目前仅公众号）的已配置状态（AppID 脱敏，AppSecret 不回传）。"""
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg or cfg.get('backend') != 'wechat-oa':
+    cfg = _account_runner(account)
+    if cfg.get('backend') != 'wechat-oa':
         raise HTTPException(404, '该平台不使用凭证登录')
-    acc = _wechat_web_account()
+    acc = _wechat_web_account(account)
     app_id = acc.get('app_id', '') or ''
     return {
         'configured': bool(app_id and acc.get('app_secret')),
@@ -5103,32 +5196,34 @@ async def api_get_credentials(platform: str):
     }
 
 
-@app.post("/api/accounts/{platform}/credentials")
-async def api_save_credentials(platform: str, req: WechatCredentials):
+@app.post("/api/accounts/{account}/credentials")
+async def api_save_credentials(account: str, req: WechatCredentials):
     """保存凭证式平台（公众号）的 AppID/AppSecret，写入 skill 配置并调官方接口验证。"""
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg or cfg.get('backend') != 'wechat-oa':
+    cfg = _account_runner(account)
+    if cfg.get('backend') != 'wechat-oa':
         raise HTTPException(404, '该平台不使用凭证登录')
     app_id = (req.appId or '').strip()
     app_secret = (req.appSecret or '').strip()
     if not app_id or not app_secret:
         raise HTTPException(400, 'AppID 和 AppSecret 都不能为空')
-    _wechat_save_credentials(app_id, app_secret, name=req.name.strip(), author=req.author.strip())
+    _wechat_save_credentials(app_id, app_secret, name=req.name.strip(), author=req.author.strip(),
+                             account=account)
     # 验证要真连微信接口（最长 30s）：丢线程池，避免卡住整个事件循环
-    ok, msg = await asyncio.to_thread(_wechat_verify_token)
+    ok, msg = await asyncio.to_thread(_wechat_verify_token, account)
     with _WHOAMI_LOCK:
-        _WHOAMI_CACHE.pop(platform, None)
-        _WHOAMI_FAILURES.pop(platform, None)
+        _WHOAMI_CACHE.pop(account, None)
+        _WHOAMI_FAILURES.pop(account, None)
     if ok:
-        _write_login_marker(platform, 'success', req.name.strip() or '微信公众号')
+        _write_login_marker(account, 'success', req.name.strip() or '微信公众号')
         return {'ok': True, 'message': '公众号凭证已保存并验证通过'}
     # 校验失败：凭证已存（下次改正后可直接重试），但明确告知失败原因（常见 40164 IP 白名单 / 40125 密钥错误）
     return {'ok': False, 'message': f'凭证已保存但验证未通过：{msg}。若是 40164 请把服务器出口 IP 加入公众号 IP 白名单。'}
 
 
-def _mp_login_status() -> dict:
+def _mp_login_status(account: str = "wechat-oa") -> dict:
     """读公众号后台(mp)登录状态 + 二维码（文件由 weixin_mp_stats.py login 写）。"""
-    st = LOGIN_DIR / "wechat-oa-mp.json"
+    key = _mp_key(account)
+    st = LOGIN_DIR / f"{key}.json"
     data = {"state": "unknown", "message": ""}
     if st.is_file():
         try:
@@ -5136,12 +5231,12 @@ def _mp_login_status() -> dict:
             data = {"state": d.get("state", "unknown"), "message": d.get("message", "")}
         except Exception:
             pass
-    proc = LOGIN_PROCESSES.get("wechat-oa-mp")
+    proc = LOGIN_PROCESSES.get(key)
     if data["state"] not in ("success", "expired", "error") and proc is not None and proc.poll() is not None:
-        data = {"state": "error", "message": f"登录程序退出（码 {proc.poll()}），见 outputs/_login/wechat-oa-mp.log"}
-    qr = LOGIN_DIR / "wechat-oa-mp.png"
+        data = {"state": "error", "message": f"登录程序退出（码 {proc.poll()}），见 outputs/_login/{key}.log"}
+    qr = LOGIN_DIR / f"{key}.png"
     if data["state"] in ("qr_ready", "window_login") and qr.is_file():
-        data["qr"] = "_login/wechat-oa-mp.png"
+        data["qr"] = f"_login/{key}.png"
         try:
             data["qrTs"] = qr.stat().st_mtime_ns // 1_000_000
         except OSError:
@@ -5154,93 +5249,93 @@ def _mp_login_status() -> dict:
 
 def _stop_mp_login_on_shutdown() -> None:
     """正常重启 Web 时回收扫码进程，避免它继续写入下一次登录的状态。"""
-    proc = LOGIN_PROCESSES.pop("wechat-oa-mp", None)
-    if proc is not None and proc.poll() is None:
+    for key in [name for name in LOGIN_PROCESSES if name.startswith("wechat-oa-mp")]:
+        proc = LOGIN_PROCESSES.pop(key)
+        if proc.poll() is not None:
+            continue
         proc.terminate()
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5)
-        _write_login_marker("wechat-oa-mp", "expired", "服务已重启，请重新扫码登录")
+        _write_login_marker(key, "expired", "服务已重启，请重新扫码登录")
 
 
-@app.post("/api/accounts/{platform}/mp-login")
-async def api_mp_login_start(platform: str):
+@app.post("/api/accounts/{account}/mp-login")
+async def api_mp_login_start(account: str):
     """启动「公众号后台」扫码登录（数据中心取数用，管理员级会话，独立于 AppID 凭证）。
     默认直连起 Playwright 出二维码；受限网络可设 EASEL_PROXY / https_proxy 走正向代理。"""
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg or cfg.get("backend") != "wechat-oa":
+    cfg = _account_runner(account)
+    if cfg.get("backend") != "wechat-oa":
         raise HTTPException(404, "该平台不使用公众号后台登录")
+    key = _mp_key(account)
     # 重复点击复用正在进行的登录，不能删除其二维码或启动第二个 Chromium。
-    proc = LOGIN_PROCESSES.get("wechat-oa-mp")
+    proc = LOGIN_PROCESSES.get(key)
     if proc is not None and proc.poll() is None:
-        return {"mode": "qr", **_mp_login_status()}
+        return {"mode": "qr", **_mp_login_status(account)}
     LOGIN_DIR.mkdir(parents=True, exist_ok=True)
-    for f in (LOGIN_DIR / "wechat-oa-mp.png", LOGIN_DIR / "wechat-oa-mp.json"):
+    for f in (LOGIN_DIR / f"{key}.png", LOGIN_DIR / f"{key}.json"):
         try:
             f.unlink()
         except OSError:
             pass
     wx_proxy = os.environ.get("EASEL_PROXY") or os.environ.get("https_proxy") or ""
     cmd = [sys.executable, str(SHARED_SCRIPTS / "weixin_mp_stats.py"), "login",
-           "--proxy", wx_proxy, "--qr-out", str(LOGIN_DIR / "wechat-oa-mp.png"),
-           "--status-file", str(LOGIN_DIR / "wechat-oa-mp.json"), "--timeout", "240"]
-    log_file = (LOGIN_DIR / "wechat-oa-mp.log").open("a", encoding="utf-8")
-    env = _proxy_env()
+           "--proxy", wx_proxy, "--qr-out", str(LOGIN_DIR / f"{key}.png"),
+           "--status-file", str(LOGIN_DIR / f"{key}.json"), "--timeout", "240"]
+    log_file = (LOGIN_DIR / f"{key}.log").open("a", encoding="utf-8")
+    env = _account_env(_proxy_env(), account)
     env.update(PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
     proc = subprocess.Popen(cmd, cwd=str(PROJECT_ROOT), env=env,
                             stdout=log_file, stderr=subprocess.STDOUT)
     log_file.close()
-    LOGIN_PROCESSES["wechat-oa-mp"] = proc
-    status = _mp_login_status()
+    LOGIN_PROCESSES[key] = proc
+    status = _mp_login_status(account)
     if status["state"] == "unknown":
         status.update(state="starting", message="正在启动浏览器并准备二维码…")
     return {"mode": "qr", **status}
 
 
-@app.get("/api/accounts/{platform}/mp-login/status")
-async def api_mp_login_status(platform: str):
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg or cfg.get("backend") != "wechat-oa":
+@app.get("/api/accounts/{account}/mp-login/status")
+async def api_mp_login_status(account: str):
+    cfg = _account_runner(account)
+    if cfg.get("backend") != "wechat-oa":
         raise HTTPException(404, "该平台不使用公众号后台登录")
-    return {"mode": "qr", **_mp_login_status()}
+    return {"mode": "qr", **_mp_login_status(account)}
 
 
-@app.get("/api/accounts/{platform}/whoami")
-async def api_account_whoami(platform: str, force: bool = False):
-    if platform not in LOGIN_RUNNERS:
-        raise HTTPException(404, '未知平台')
-    task = _WHOAMI_TASKS.get(platform)
+@app.get("/api/accounts/{account}/whoami")
+async def api_account_whoami(account: str, force: bool = False):
+    _account_runner(account)
+    task = _WHOAMI_TASKS.get(account)
     if task is None or task.done():
-        task = asyncio.create_task(_check_account_whoami(platform, force))
-        _WHOAMI_TASKS[platform] = task
+        task = asyncio.create_task(_check_account_whoami(account, force))
+        _WHOAMI_TASKS[account] = task
         def finish(completed):
-            if _WHOAMI_TASKS.get(platform) is completed:
-                _WHOAMI_TASKS.pop(platform, None)
+            if _WHOAMI_TASKS.get(account) is completed:
+                _WHOAMI_TASKS.pop(account, None)
 
         task.add_done_callback(finish)
     return await asyncio.shield(task)
 
 
-async def _check_account_whoami(platform: str, force: bool = False):
+async def _check_account_whoami(account: str, force: bool = False):
     """真校验登录态 + 读昵称/头像（起 headless 浏览器，数秒）。前端开页后台调用以自愈假阳性。
     带 TTL 进程内缓存（避免账号页+工作台重复起浏览器）；确认已登录则回写标记，令快速路径自愈。"""
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg:
-        raise HTTPException(404, '未知平台')
+    cfg = _account_runner(account)
     backend = cfg['backend']
     if backend == 'unsupported':
         return {'loggedIn': False, 'name': '', 'avatar': ''}
     if backend == 'wechat-oa':
-        if _mp_login_status()['state'] != 'success':
-            acc = _wechat_web_account()
-            return {'loggedIn': _account_logged_in(platform, cfg),
+        if _mp_login_status(account)['state'] != 'success':
+            acc = _wechat_web_account(account)
+            return {'loggedIn': _account_logged_in(account, cfg),
                     'name': acc.get('name', '') or '微信公众号', 'avatar': ''}
-    process_key = 'wechat-oa-mp' if backend == 'wechat-oa' else platform
+    process_key = _mp_key(account) if backend == 'wechat-oa' else account
     login_process = LOGIN_PROCESSES.get(process_key)
     if login_process is not None and login_process.poll() is None:
-        if (_mp_login_status() if backend == 'wechat-oa' else _login_status(platform))['state'] == 'success':
+        if (_mp_login_status(account) if backend == 'wechat-oa' else _login_status(account))['state'] == 'success':
             try:
                 await asyncio.to_thread(login_process.wait, timeout=8)
                 if login_process.poll() is None:
@@ -5249,11 +5344,11 @@ async def _check_account_whoami(platform: str, force: bool = False):
                 raise HTTPException(409, '登录已确认，浏览器仍在保存账号，请稍后重试校验')
         else:
             with _WHOAMI_LOCK:
-                previous = _WHOAMI_CACHE.get(platform)
+                previous = _WHOAMI_CACHE.get(account)
             return previous[1] if previous else {
-                'loggedIn': _account_logged_in(platform, cfg), 'name': '', 'avatar': '',
+                'loggedIn': _account_logged_in(account, cfg), 'name': '', 'avatar': '',
             }
-    marker_path = (PROJECT_ROOT / 'cookies.json' if backend == 'biliup'
+    marker_path = (_bili_cookie(account) if backend == 'biliup'
                    else LOGIN_DIR / f'{process_key}.json')
     def marker_version():
         try:
@@ -5262,31 +5357,31 @@ async def _check_account_whoami(platform: str, force: bool = False):
             return None
 
     initial_marker = marker_version()
-    initial_logged_in = _account_logged_in(platform, cfg)
+    initial_logged_in = _account_logged_in(account, cfg)
 
     def remember_failure(status_code: int, detail: str):
         current_process = LOGIN_PROCESSES.get(process_key)
         if (marker_version() == initial_marker
-                and _account_logged_in(platform, cfg) == initial_logged_in
+                and _account_logged_in(account, cfg) == initial_logged_in
                 and not (current_process is not None and current_process.poll() is None)):
             with _WHOAMI_LOCK:
-                _WHOAMI_FAILURES[platform] = (
+                _WHOAMI_FAILURES[account] = (
                     time.time(), initial_marker, initial_logged_in, status_code, detail)
 
     with _WHOAMI_LOCK:
-        hit = _WHOAMI_CACHE.get(platform)
-        failure = _WHOAMI_FAILURES.get(platform)
+        hit = _WHOAMI_CACHE.get(account)
+        failure = _WHOAMI_FAILURES.get(account)
     if (not force and failure and time.time() - failure[0] < WHOAMI_FAILURE_TTL
             and failure[1] == initial_marker and failure[2] == initial_logged_in):
         raise HTTPException(failure[3], failure[4])
     cache_ttl = (min(WHOAMI_TTL, 60) if hit and hit[1].get('loggedIn')
                  and (not hit[1].get('name') or not hit[1].get('avatar')) else WHOAMI_TTL)
     if (not force and hit and (time.time() - hit[0]) < cache_ttl
-            and hit[1]['loggedIn'] == _account_logged_in(platform, cfg)):
+            and hit[1]['loggedIn'] == _account_logged_in(account, cfg)):
         return hit[1]
     if backend == 'biliup':
         cmd = [sys.executable, str(SHARED_SCRIPTS / 'bili_login.py'), 'whoami',
-               '--cookie', str(PROJECT_ROOT / 'cookies.json')]
+               '--cookie', str(_bili_cookie(account))]
     elif backend == 'xhs':
         cmd = [sys.executable, str(SHARED_SCRIPTS / 'xhs_publish.py'), 'whoami', '--no-proxy']
     elif backend == 'wechat-oa':
@@ -5299,7 +5394,8 @@ async def _check_account_whoami(platform: str, force: bool = False):
         cmd = [sys.executable, str(SHARED_SCRIPTS / 'web_publisher.py'), 'whoami',
                '--platform', cfg['wp']]
     try:
-        proc = await asyncio.to_thread(subprocess.run, cmd, cwd=str(PROJECT_ROOT), env=_proxy_env(),
+        proc = await asyncio.to_thread(subprocess.run, cmd, cwd=str(PROJECT_ROOT),
+                                       env=_account_env(_proxy_env(), account),
                                        capture_output=True, text=True, encoding='utf-8',
                                        timeout=35 if backend == 'xhs' else 40 if backend in ('douyin', 'wechat-oa') else 60)
     except subprocess.TimeoutExpired:
@@ -5326,18 +5422,18 @@ async def _check_account_whoami(platform: str, force: bool = False):
     current_process = LOGIN_PROCESSES.get(process_key)
     if (marker_version() != initial_marker
             or (current_process is not None and current_process.poll() is None)):
-        return {'loggedIn': _account_logged_in(platform, cfg), 'name': '', 'avatar': ''}
+        return {'loggedIn': _account_logged_in(account, cfg), 'name': '', 'avatar': ''}
     if not confident:
         detail = '未能确认当前账号身份，请稍后重试校验；原登录状态和账号资料保持不变'
         remember_failure(502, detail)
         raise HTTPException(502, detail)
     verified_logged_in = data['loggedIn']
-    if backend == 'wechat-oa' and not verified_logged_in and _wechat_has_credentials():
-        account = _wechat_web_account()
-        data = {'loggedIn': True, 'name': account.get('name', '') or '微信公众号', 'avatar': ''}
+    if backend == 'wechat-oa' and not verified_logged_in and _wechat_has_credentials(account):
+        wechat = _wechat_web_account(account)
+        data = {'loggedIn': True, 'name': wechat.get('name', '') or '微信公众号', 'avatar': ''}
     with _WHOAMI_LOCK:
-        _WHOAMI_CACHE[platform] = (time.time(), data)
-        _WHOAMI_FAILURES.pop(platform, None)
+        _WHOAMI_CACHE[account] = (time.time(), data)
+        _WHOAMI_FAILURES.pop(account, None)
     # 回写标记：确认已登录 → 快速路径（/api/accounts、/api/analytics/platforms）此后也正确；
     # biliup 走 cookies.json 判定，不用标记文件。
     if backend != 'biliup':
@@ -5351,27 +5447,26 @@ async def _check_account_whoami(platform: str, force: bool = False):
     return data
 
 
-@app.post("/api/logout/{platform}")
-async def api_logout(platform: str):
+@app.post("/api/logout/{account}")
+async def api_logout(account: str):
     """退出登录：删持久化浏览器 profile + 登录状态/二维码/头像文件（biliup 删 cookies.json）。"""
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg:
-        raise HTTPException(404, '未知平台')
+    cfg = _account_runner(account)
     deleted = []
     if cfg['backend'] == 'wechat-oa':
         # 1) 清 AppID 凭证（旧配置兜底）
-        _wechat_clear_credentials()
-        deleted.append('wechat-publisher.yaml:accounts.web')
+        _wechat_clear_credentials(account)
+        deleted.append(f'wechat-publisher.yaml:accounts.{_wechat_key(account)}')
+        mp_key = _mp_key(account)
         # 2) 停掉可能仍在跑的后台登录进程（避免它又写回 success 标记）
-        proc = LOGIN_PROCESSES.pop('wechat-oa-mp', None)
+        proc = LOGIN_PROCESSES.pop(mp_key, None)
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
             except Exception:
                 pass
         # 3) 删 AppID 标记 + mp 后台会话标记/二维码/日志（登录态判定看的就是 wechat-oa-mp.json）
-        for name in (f'{platform}.json', f'{platform}.png',
-                     'wechat-oa-mp.json', 'wechat-oa-mp.png', 'wechat-oa-mp.log'):
+        for name in (f'{account}.json', f'{account}.png',
+                     f'{mp_key}.json', f'{mp_key}.png', f'{mp_key}.log'):
             f = LOGIN_DIR / name
             try:
                 if f.is_file():
@@ -5380,18 +5475,18 @@ async def api_logout(platform: str):
             except OSError:
                 pass
         # 4) 删 mp 后台浏览器持久化会话（真正退出登录）
-        mpdir = (BROWSER_PROFILES / 'WeixinMpProfile').resolve()
+        mpdir = account_registry.path_for(account, BROWSER_PROFILES / 'WeixinMpProfile').resolve()
         if BROWSER_PROFILES.resolve() in mpdir.parents and mpdir.is_dir():
             shutil.rmtree(mpdir, ignore_errors=True)
-            deleted.append('WeixinMpProfile')
+            deleted.append(mpdir.name)
         with _WHOAMI_LOCK:
-            _WHOAMI_CACHE.pop(platform, None)
-            _WHOAMI_FAILURES.pop(platform, None)
+            _WHOAMI_CACHE.pop(account, None)
+            _WHOAMI_FAILURES.pop(account, None)
         return {'ok': True, 'deleted': deleted}
-    proc = LOGIN_PROCESSES.pop(platform, None)
+    proc = LOGIN_PROCESSES.pop(account, None)
     if proc is not None and proc.poll() is None:
         # 与上面公众号分支同理：停掉仍在跑的登录进程，否则它会把 success 标记
-        # 又写回 {platform}.json，账号在退出后“复活”成已登录。
+        # 又写回 {account}.json，账号在退出后“复活”成已登录。
         try:
             proc.terminate()
             await asyncio.to_thread(proc.wait, timeout=5)
@@ -5399,17 +5494,17 @@ async def api_logout(platform: str):
             pass
     prof_name = cfg.get('profile')
     if prof_name:
-        pdir = (BROWSER_PROFILES / prof_name).resolve()
+        pdir = account_registry.path_for(account, BROWSER_PROFILES / prof_name).resolve()
         if BROWSER_PROFILES.resolve() in pdir.parents and pdir.is_dir():
             shutil.rmtree(pdir, ignore_errors=True)
-            deleted.append(prof_name)
+            deleted.append(pdir.name)
     if cfg['backend'] == 'biliup':
-        ck = PROJECT_ROOT / 'cookies.json'
+        ck = _bili_cookie(account)
         if ck.is_file():
             ck.unlink()
-            deleted.append('cookies.json')
+            deleted.append(ck.name)
     for suffix in ('.json', '.png', '-me.png', '.code'):
-        f = LOGIN_DIR / f'{platform}{suffix}'
+        f = LOGIN_DIR / f'{account}{suffix}'
         try:
             if f.is_file():
                 f.unlink()
@@ -5417,8 +5512,8 @@ async def api_logout(platform: str):
         except OSError:
             pass
     with _WHOAMI_LOCK:
-        _WHOAMI_CACHE.pop(platform, None)
-        _WHOAMI_FAILURES.pop(platform, None)
+        _WHOAMI_CACHE.pop(account, None)
+        _WHOAMI_FAILURES.pop(account, None)
     return {'ok': True, 'deleted': deleted}
 
 
@@ -5460,38 +5555,36 @@ def _run_analytics_command(cmd: list[str], env: dict[str, str], timeout: int):
 @app.get("/api/analytics/platforms")
 async def api_analytics_platforms():
     """列出支持抓数据的平台 + 各自登录态（前端据此渲染平台选择器）。"""
-    return [
-        {"platform": pf, "name": LOGIN_RUNNERS.get(pf, {}).get("name", pf),
-         "loggedIn": _account_logged_in(pf, LOGIN_RUNNERS.get(pf, {}))}
-        for pf in LOGIN_RUNNERS if pf in ANALYTICS_PLATFORMS
-    ]
+    return [{key: item[key] for key in ('id', 'platform', 'name', 'label', 'isDefault', 'personas', 'loggedIn')}
+            for item in await api_accounts() if item['platform'] in ANALYTICS_PLATFORMS]
 
 
-@app.get("/api/analytics/{platform}")
-async def api_analytics(platform: str):
+@app.get("/api/analytics/{account}")
+async def api_analytics(account: str):
     """抓取某平台已登录账号的创作数据，同平台并发刷新共享一次有时限的任务。"""
-    if platform not in ANALYTICS_PLATFORMS:
+    if _account_runner(account)['platform'] not in ANALYTICS_PLATFORMS:
         raise HTTPException(404, "该平台暂不支持数据抓取")
-    task = _analytics_inflight.get(platform)
+    task = _analytics_inflight.get(account)
     if task is None or task.done():
-        task = asyncio.create_task(_fetch_analytics(platform))
-        _analytics_inflight[platform] = task
-        task.add_done_callback(lambda finished: _finish_analytics(platform, finished))
+        task = asyncio.create_task(_fetch_analytics(account))
+        _analytics_inflight[account] = task
+        task.add_done_callback(lambda finished: _finish_analytics(account, finished))
     return await asyncio.shield(task)
 
 
-def _finish_analytics(platform: str, task: asyncio.Task) -> None:
-    if _analytics_inflight.get(platform) is task:
-        _analytics_inflight.pop(platform, None)
+def _finish_analytics(account: str, task: asyncio.Task) -> None:
+    if _analytics_inflight.get(account) is task:
+        _analytics_inflight.pop(account, None)
     if not task.cancelled():
         task.exception()
 
 
-async def _fetch_analytics(platform: str):
+async def _fetch_analytics(account: str):
+    platform = _account_runner(account)['platform']
     # B站用 cookie 调 API（无浏览器 profile）、公众号走 mp 后台会话（Playwright 拦截数据 XHR，见下），单独分支；其余走 account_stats（Playwright）
     if platform == "bilibili":
         cmd = [sys.executable, str(SHARED_SCRIPTS / "bili_login.py"), "stats",
-               "--cookie", str(PROJECT_ROOT / "cookies.json")]
+               "--cookie", str(_bili_cookie(account))]
     elif platform == "twitter-x":
         # X 官方 API 免费层已取消（followers_count 也不再开放）→ 读个人主页 DOM（x_stats.py）。
         cmd = [sys.executable, str(SHARED_SCRIPTS / "x_stats.py"), "fetch"]
@@ -5509,7 +5602,7 @@ async def _fetch_analytics(platform: str):
     else:
         # 代理策略由 account_stats.py 按平台自定（xhs 直连、其它走 env），后端照常传 _proxy_env
         cmd = [sys.executable, str(SHARED_SCRIPTS / "account_stats.py"), "fetch", "--platform", platform]
-    ana_env = _proxy_env()
+    ana_env = _account_env(_proxy_env(), account)
     ana_env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     try:
         proc = await asyncio.to_thread(
@@ -5593,8 +5686,8 @@ def _write_publish_status(status_file: Path, state: str, message: str = '') -> N
         pass
 
 
-def _read_publish_status(platform: str) -> dict:
-    st = PUBLISH_DIR / f'{platform}.json'
+def _read_publish_status(account: str) -> dict:
+    st = PUBLISH_DIR / f'{account}.json'
     if st.is_file():
         try:
             d = json.loads(st.read_text(encoding='utf-8'))
@@ -5622,7 +5715,7 @@ def _record_successful_publish(title: str, body: str, cfg: dict, profile: str = 
         pass
 
 
-def _run_publish_bg(platform: str, cmd: list, title: str, body: str, cfg: dict,
+def _run_publish_bg(account: str, cmd: list, title: str, body: str, cfg: dict,
                     status_file: Path, code_file: Path, profile: str = '',
                     tags: str = '', ptype: str = '') -> None:
     """后台线程跑发布脚本（脚本自身把 starting/sms_required/verifying/success/error 写进 status_file）。
@@ -5630,7 +5723,7 @@ def _run_publish_bg(platform: str, cmd: list, title: str, body: str, cfg: dict,
     ok = False
     out = err = ''
     try:
-        proc = subprocess.run(cmd, cwd=str(PROJECT_ROOT), env=_publish_env(),
+        proc = subprocess.run(cmd, cwd=str(PROJECT_ROOT), env=_account_env(_publish_env(), account),
                               capture_output=True, text=True, timeout=900)
         ok = proc.returncode == 0
         out, err = proc.stdout or '', proc.stderr or ''
@@ -5640,12 +5733,12 @@ def _run_publish_bg(platform: str, cmd: list, title: str, body: str, cfg: dict,
         err = f'发布进程异常：{e}'
     try:
         with (OUTPUTS_DIR / '_publish.log').open('a', encoding='utf-8') as lf:
-            lf.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {platform}(async) ok={ok} =====\n")
+            lf.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {account}(async) ok={ok} =====\n")
             lf.write('CMD: ' + ' '.join(cmd) + '\nSTDOUT:\n' + out[-2000:] + '\nSTDERR:\n' + err[-2000:] + '\n')
     except Exception:
         pass
     # 脚本正常会写终态；异常/超时没写到时兜底补一个
-    if _read_publish_status(platform)['state'] not in ('success', 'error'):
+    if _read_publish_status(account)['state'] not in ('success', 'error'):
         _write_publish_status(status_file, 'success' if ok else 'error',
                               '发布成功' if ok else ('\n'.join((err or out).strip().splitlines()[-4:]) or '发布失败'))
     try:
@@ -5656,7 +5749,7 @@ def _run_publish_bg(platform: str, cmd: list, title: str, body: str, cfg: dict,
         _record_successful_publish(title, body, cfg, profile, tags, ptype)
 
 
-def _start_async_publish(platform: str, cmd: list, title: str, body: str, cfg: dict,
+def _start_async_publish(account: str, cmd: list, title: str, body: str, cfg: dict,
                          status_file: Path, code_file: Path, profile: str = '',
                          tags: str = '', ptype: str = '') -> dict:
     """启动异步发布：清旧码/状态 → 起后台线程 → 立即返回。前端轮询 /api/publish/{p}/status，
@@ -5667,48 +5760,49 @@ def _start_async_publish(platform: str, cmd: list, title: str, body: str, cfg: d
         pass
     _write_publish_status(status_file, 'starting', '发布中…（若触发风控会要求短信验证）')
     threading.Thread(target=_run_publish_bg,
-                     args=(platform, cmd, title, body, cfg, status_file, code_file, profile, tags, ptype),
+                     args=(account, cmd, title, body, cfg, status_file, code_file, profile, tags, ptype),
                      daemon=True).start()
     # 关键：**不返回 ok:true**——这只是「已启动」的应答，真正结果要靠轮询 /status。
     # 若这里给 ok:true，旧前端会把它当「已发布」立刻显示成功（假成功 bug，真机踩过）。
     return {'async': True, 'pending': True, 'message': '发布已启动，请稍候…'}
 
 
-@app.get("/api/publish/{platform}/status")
-async def api_publish_status(platform: str):
+@app.get("/api/publish/{account}/status")
+async def api_publish_status(account: str):
     """轮询异步发布状态：starting/sms_required/verifying/success/error。"""
-    if platform not in LOGIN_RUNNERS:
-        raise HTTPException(404, '未知平台')
-    return {'mode': 'publish', **_read_publish_status(platform)}
+    _account_runner(account)
+    return {'mode': 'publish', **_read_publish_status(account)}
 
 
-@app.post("/api/publish/{platform}/sms")
-async def api_publish_sms(platform: str, req: SmsCodeRequest):
+@app.post("/api/publish/{account}/sms")
+async def api_publish_sms(account: str, req: SmsCodeRequest):
     """发布触发短信墙时回填验证码（写发布 runner 轮询的一次性验证码文件）。"""
     _require_automated_publishing()
-    if platform not in LOGIN_RUNNERS:
-        raise HTTPException(404, '未知平台')
+    _account_runner(account)
     code = ''.join(ch for ch in (req.code or '') if ch.isdigit())
     if not (4 <= len(code) <= 8):
         raise HTTPException(400, '验证码应为 4-8 位数字')
     PUBLISH_DIR.mkdir(parents=True, exist_ok=True)
-    (PUBLISH_DIR / f'{platform}.code').write_text(code, encoding='utf-8')
+    (PUBLISH_DIR / f'{account}.code').write_text(code, encoding='utf-8')
     return {'ok': True}
 
 
-@app.post("/api/publish/{platform}")
-async def api_publish(platform: str, req: PublishRequest):
+@app.post("/api/publish/{account}")
+async def api_publish(account: str, req: PublishRequest):
     """一键发布：分发到对应 publisher 脚本真发（--exec）。二次确认在前端。"""
     _require_automated_publishing()
-    cfg = LOGIN_RUNNERS.get(platform)
-    if not cfg:
-        raise HTTPException(404, '未知平台')
+    cfg = _account_runner(account)
+    platform = cfg['platform']
     backend = cfg['backend']
     if backend == 'unsupported':
         raise HTTPException(400, f"{cfg['name']} 暂不支持一键发布")
     profile = (req.persona or '').strip()
     if profile and (not valid_persona_name(profile) or not profile_exists(profile)):
         raise HTTPException(400, '选择的画像不存在或名称非法')
+    target = account_registry.get(account)
+    if target not in account_registry.usable_accounts(platform, profile):
+        raise HTTPException(409, f"{account_registry.describe(target)}不是画像「{profile}」的账号，"
+                                 "请到账号页绑定，或换一个账号发布")
     if not req.title.strip() and not req.body.strip():
         raise HTTPException(400, '标题/正文不能为空')
     if req.draft and platform != 'toutiao':
@@ -5741,7 +5835,7 @@ async def api_publish(platform: str, req: PublishRequest):
         # B站投稿使用当前解释器的 biliup，避免系统 PATH 指到另一套环境。
         # tid=36「知识」；B站投稿必须≥1 标签，无则兜底「日常」。
         bili_tag = tags.replace('#', '').replace('，', ',').strip().strip(',') or '日常'
-        cmd = [py, '-m', 'biliup', '-u', str(PROJECT_ROOT / 'cookies.json'), 'upload', vids[0],
+        cmd = [py, '-m', 'biliup', '-u', str(_bili_cookie(account)), 'upload', vids[0],
                '--title', title[:80], '--tid', '36', '--copyright', '1', '--tag', bili_tag]
         if req.body.strip():
             cmd += ['--desc', req.body[:2000]]
@@ -5751,10 +5845,10 @@ async def api_publish(platform: str, req: PublishRequest):
         cmd += ['--title', title, '--content', req.body, '--tags', tags, '--exec']
         # 抖音发布可能触发风控短信墙——异步跑 + 状态/验证码文件，前端轮询到 sms_required 时弹输入框
         PUBLISH_DIR.mkdir(parents=True, exist_ok=True)
-        status_file = PUBLISH_DIR / 'douyin.json'
-        code_file = PUBLISH_DIR / 'douyin.code'
+        status_file = PUBLISH_DIR / f'{account}.json'
+        code_file = PUBLISH_DIR / f'{account}.code'
         cmd += ['--status-file', str(status_file), '--sms-code-file', str(code_file)]
-        return _start_async_publish(platform, cmd, title, req.body, cfg, status_file, code_file,
+        return _start_async_publish(account, cmd, title, req.body, cfg, status_file, code_file,
                                     profile, tags, publish_type)
     elif platform == 'toutiao':
         # 头条图文：正文走 --content 直传（不落临时文件）。一键发布 → --exec；
@@ -5768,7 +5862,7 @@ async def api_publish(platform: str, req: PublishRequest):
     elif platform == 'wechat-oa':
         # 微信公众号：走「后台会话」发布（免 AppID/AppSecret、免 IP 白名单）。
         # 正文 MD → 公众号 HTML（skill 排版器）→ 会话建草稿（weixin_mp_stats.py publish，内嵌图传 mp CDN）。
-        if _mp_login_status().get('state') != 'success':
+        if _mp_login_status(account).get('state') != 'success':
             raise HTTPException(400, '公众号后台未登录：请先在账号页点「登录公众号后台」扫码')
         if not imgs:
             raise HTTPException(400, '公众号文章需要一张封面图，请附带至少一张图片')
@@ -5803,7 +5897,7 @@ async def api_publish(platform: str, req: PublishRequest):
         if media:
             cmd += ['--media', media]
     # 公众号走后台会话（Playwright，脚本自带 --proxy，默认直连）；其余平台走 _publish_env
-    pub_env = _proxy_env() if platform == 'wechat-oa' else _publish_env()
+    pub_env = _account_env(_proxy_env() if platform == 'wechat-oa' else _publish_env(), account)
     capture = {}
     if platform == 'toutiao':
         pub_env = dict(pub_env, PYTHONIOENCODING='utf-8')
@@ -5826,7 +5920,7 @@ async def api_publish(platform: str, req: PublishRequest):
             detail = '操作结果未核实，请到平台后台核对，先别重试。'
     try:
         with (OUTPUTS_DIR / '_publish.log').open('a', encoding='utf-8') as lf:
-            lf.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {platform} rc={proc.returncode} ok={ok} =====\n")
+            lf.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {account} rc={proc.returncode} ok={ok} =====\n")
             lf.write('CMD: ' + ' '.join(cmd) + '\n')
             lf.write('STDOUT:\n' + (proc.stdout or '')[-2000:] + '\n')
             lf.write('STDERR:\n' + (proc.stderr or '')[-2000:] + '\n')

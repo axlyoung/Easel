@@ -4,6 +4,7 @@ import {
   fetchAccounts, publishNow, publishStatus, submitPublishSms, fetchOutputs, mediaUrl,
 } from '../lib/api';
 import type { AccountItem, OutputFile } from '../lib/api';
+import { accountTitle, usableAccounts } from '../lib/accounts';
 import { loadPublishDraft, savePublishDraft } from '../lib/store';
 import { renderMarkdown } from '../lib/sanitize';
 import { IconPublish, IconCopy, IconCheck, IconCalendar, IconSkills, IconEdit, IconStop, IconTrash } from './icons';
@@ -67,6 +68,8 @@ export default function PublishPage({ persona }: PublishPageProps) {
 
   // 发布相关
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  // 每个平台勾选了哪些账号；没动过的平台默认用第一个已登录的
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [mediaFiles, setMediaFiles] = useState<OutputFile[]>([]);
   const [selectedMedia, setSelectedMedia] = useState<string[]>([]);
   const [showPicker, setShowPicker] = useState(false);
@@ -110,7 +113,18 @@ export default function PublishPage({ persona }: PublishPageProps) {
     }).catch(() => { /* 忽略 */ });
   }, []);
 
-  const loginOf = (key: string) => accounts.find((a) => a.platform === key)?.loggedIn ?? false;
+  // 换画像 = 换一批账号，之前的勾选作废，避免发到别的画像的号上
+  useEffect(() => { setPicked({}); }, [persona]);
+  const optionsOf = (key: string) => usableAccounts(accounts, key, persona);
+  const accountsOf = (key: string): AccountItem[] => {
+    const options = optionsOf(key);
+    if (picked[key]) return options.filter((a) => picked[key].includes(a.id));
+    return (options.some((a) => a.loggedIn) ? options.filter((a) => a.loggedIn) : options).slice(0, 1);
+  };
+  const toggleAccount = (key: string, id: string) => {
+    const ids = accountsOf(key).map((a) => a.id);
+    setPicked((prev) => ({ ...prev, [key]: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id] }));
+  };
 
   const toggle = (k: string) =>
     setPlatforms((prev) => prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]);
@@ -212,49 +226,58 @@ export default function PublishPage({ persona }: PublishPageProps) {
     // 存草稿只对声明 draft 能力的平台（今日头条）生效；其余平台一律真发布
     const draftTargets = asDraft ? targets.filter((t) => t.draft) : [];
     const liveTargets = asDraft ? targets.filter((t) => !t.draft) : targets;
+    const withAccounts = (list: typeof targets) => list
+      .map((t) => accountsOf(t.key).map(accountTitle).join('、') || `${t.label}（没有选账号）`).join('、');
     const okToSend = window.confirm(
       `发布前预检已执行，结果已显示在页面中。人设评分只做提醒，不会阻止发布。\n\n` +
       (draftTargets.length
-        ? `将【存入草稿箱】：${draftTargets.map((t) => t.label).join('、')}（不公开发布）。\n`
+        ? `将【存入草稿箱】：${withAccounts(draftTargets)}（不公开发布）。\n`
         : '') +
       (liveTargets.length
-        ? `即将【真实发布】到：${liveTargets.map((t) => t.label).join('、')}。\n` +
+        ? `即将【真实发布】到：${withAccounts(liveTargets)}。\n` +
           `这会公开发布到你的账号，确定继续？`
         : '确认继续？'));
     if (!okToSend) return;
 
     setPublishing(true);
+    setPub({});
     for (const t of targets) {
+      if (accountsOf(t.key).length === 0) {
+        setPub((r) => ({ ...r, [t.key]: { status: 'fail', msg: optionsOf(t.key).length
+          ? '没有选账号' : '当前画像没有可用账号 · 去账号页绑定' } }));
+      }
+    }
+    for (const { t, account } of targets.flatMap((t) => accountsOf(t.key).map((account) => ({ t, account })))) {
       // 存草稿只对声明 draft 能力的平台生效（今日头条）；其余平台一律真发布
       const asDraftThis = asDraft && !!t.draft;
-      if (!loginOf(t.key)) {
-        setPub((r) => ({ ...r, [t.key]: { status: 'fail', msg: '未登录 · 去账号页登录' } }));
+      if (!account.loggedIn) {
+        setPub((r) => ({ ...r, [account.id]: { status: 'fail', msg: '未登录 · 去账号页登录' } }));
         continue;
       }
       if (MEDIA_REQUIRED.has(t.key) && selectedMedia.length === 0) {
-        setPub((r) => ({ ...r, [t.key]: { status: 'fail', msg: '需附带图片/视频' } }));
+        setPub((r) => ({ ...r, [account.id]: { status: 'fail', msg: '需附带图片/视频' } }));
         continue;
       }
       if (VIDEO_ONLY.has(t.key) && !selectedMedia.some((p) => VIDEO_RE.test(p))) {
-        setPub((r) => ({ ...r, [t.key]: { status: 'fail', msg: `${t.label}只能发视频，请从内容库选一个视频` } }));
+        setPub((r) => ({ ...r, [account.id]: { status: 'fail', msg: `${t.label}只能发视频，请从内容库选一个视频` } }));
         continue;
       }
-      setPub((r) => ({ ...r, [t.key]: { status: 'publishing', msg: asDraftThis ? '存草稿中…可能需 1-2 分钟' : '发布中…可能需 1-2 分钟' } }));
+      setPub((r) => ({ ...r, [account.id]: { status: 'publishing', msg: asDraftThis ? '存草稿中…可能需 1-2 分钟' : '发布中…可能需 1-2 分钟' } }));
       try {
-        const res = await publishNow(t.key, { title, body: effective(t.key), media: selectedMedia, tags, persona, draft: asDraftThis });
+        const res = await publishNow(account.id, { title, body: effective(t.key), media: selectedMedia, tags, persona, draft: asDraftThis });
         if (res.async) {
           // 抖音：异步发布，轮询状态；风控触发短信墙时弹输入框（条件触发，没触发就直接跑完）
-          await pollAsyncPublish(t.key, t.label);
+          await pollAsyncPublish(account.id, accountTitle(account));
         } else {
           setPub((r) => ({
             ...r,
-            [t.key]: res.ok
+            [account.id]: res.ok
               ? { status: 'ok', msg: asDraftThis ? '已存草稿 ✅' : '已发布 ✅' }
               : { status: 'fail', msg: res.detail || res.message || '发布失败' },
           }));
         }
       } catch (e) {
-        setPub((r) => ({ ...r, [t.key]: { status: 'fail', msg: e instanceof Error ? e.message : '发布失败' } }));
+        setPub((r) => ({ ...r, [account.id]: { status: 'fail', msg: e instanceof Error ? e.message : '发布失败' } }));
       }
     }
     setPublishing(false);
@@ -433,9 +456,13 @@ export default function PublishPage({ persona }: PublishPageProps) {
           const over = text.length > p.bodyLimit;
           const titleOver = p.titleLimit != null && title.length > p.titleLimit;
           const isEdit = editing === p.key;
-          const ps = pub[p.key];
           const publishable = PUBLISHABLE.has(p.key);
-          const logged = loginOf(p.key);
+          const options = optionsOf(p.key);
+          const chosen = accountsOf(p.key);
+          const logged = chosen.length > 0 && chosen.every((a) => a.loggedIn);
+          const states = [...new Set([p.key, ...options.map((a) => a.id)])]
+            .filter((id) => pub[id])
+            .map((id) => ({ id, ps: pub[id], who: options.length > 1 ? options.find((a) => a.id === id) : undefined }));
           return (
             <div key={p.key} className={`card pv-card pv-${p.key}`}>
               <div className="pv-head">
@@ -444,10 +471,21 @@ export default function PublishPage({ persona }: PublishPageProps) {
                   {overrides[p.key] != null && <span className="pv-badge">AI 版</span>}
                   {publishable && (logged
                     ? <span className="pv-badge pv-badge-ok">已登录</span>
-                    : <span className="pv-badge">未登录</span>)}
+                    : <span className="pv-badge">{options.length ? '未登录' : '没有可用账号'}</span>)}
                 </span>
                 <span className={`pv-count ${over ? 'over' : ''}`}>{text.length}/{p.bodyLimit}</span>
               </div>
+              {publishable && (options.length > 1 || options[0]?.label) && (
+                <div className="account-personas" role="group" aria-label={`${p.label}发布账号`}>
+                  {options.map((a) => (
+                    <button key={a.id} className={`chip ${chosen.includes(a) ? 'active' : ''}`}
+                      aria-pressed={chosen.includes(a)} disabled={publishing}
+                      onClick={() => toggleAccount(p.key, a.id)}>
+                      {a.label || '默认账号'}{a.loggedIn ? '' : '（未登录）'}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="pv-body">
                 {p.titleLimit != null && (
                   <div className={`pv-title ${titleOver ? 'over' : ''}`}>{title || <span className="pv-ph">标题…</span>}</div>
@@ -457,12 +495,13 @@ export default function PublishPage({ persona }: PublishPageProps) {
                       onChange={(e) => setOverrides((o) => ({ ...o, [p.key]: e.target.value }))} />
                   : <div className="pv-text">{text || <span className="pv-ph">正文预览…</span>}{adapting && overrides[p.key] != null && <span className="streaming-cursor" />}</div>}
               </div>
-              {ps && (
-                <div className={`pv-pubstate ${ps.status}`}>
+              {states.map(({ id, ps, who }) => (
+                <div key={id} className={`pv-pubstate ${ps.status}`}>
                   {ps.status === 'publishing' && <span className="live-pulse" />}
-                  {ps.status === 'ok' ? '✅ ' : ps.status === 'fail' ? '⚠️ ' : ''}{ps.msg}
+                  {ps.status === 'ok' ? '✅ ' : ps.status === 'fail' ? '⚠️ ' : ''}
+                  {who ? `${who.label || '默认账号'}：` : ''}{ps.msg}
                 </div>
-              )}
+              ))}
               <div className="pv-foot">
                 <span className="pv-hint">{p.hint}{over ? ' · 已超字数' : ''}</span>
                 <div style={{ display: 'flex', gap: 6 }}>

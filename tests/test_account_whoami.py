@@ -60,7 +60,7 @@ def test_whoami_reports_profile_save_timeout_without_caching_empty_identity(acco
 
 def test_mp_whoami_reads_backend_account_not_configured_label(account_state, monkeypatch):
     web._write_login_marker("wechat-oa-mp", "success")
-    monkeypatch.setattr(web, "_wechat_web_account", lambda: {"name": "Configured label"})
+    monkeypatch.setattr(web, "_wechat_web_account", lambda account: {"name": "Configured label"})
     def run(command, **kwargs):
         assert command[-2:] == ["whoami", "--no-proxy"]
         assert command[1].endswith("weixin_mp_stats.py")
@@ -78,8 +78,8 @@ def test_mp_whoami_reads_backend_account_not_configured_label(account_state, mon
 
 def test_mp_expired_session_can_use_appid_without_faking_backend_login(account_state, monkeypatch):
     web._write_login_marker("wechat-oa-mp", "success")
-    monkeypatch.setattr(web, "_wechat_has_credentials", lambda: True)
-    monkeypatch.setattr(web, "_wechat_web_account", lambda: {"name": "Configured label"})
+    monkeypatch.setattr(web, "_wechat_has_credentials", lambda account: True)
+    monkeypatch.setattr(web, "_wechat_web_account", lambda account: {"name": "Configured label"})
     monkeypatch.setattr(web.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
         returncode=0, stdout='{"loggedIn":false,"name":"","avatar":""}'))
     result = asyncio.run(web.api_account_whoami("wechat-oa", force=True))
