@@ -6,8 +6,6 @@ description: >
   节奏闸门、人手发布与回填记录，整条链。当用户说“发推/发 X/发领英/发 LinkedIn/发 Blogger/发 Reddit/
   海外自媒体/出海账号/AI 自媒体/今天发什么/排一周海外内容/新号怎么起步/会不会被 ban”时使用。
 layer: plan
-version: 0.1.0
-profile_aware: true
 ---
 
 # 海外自媒体总编排（AI → X / LinkedIn / Blogger；游戏 → Reddit）
@@ -86,7 +84,7 @@ python skills/builtin/skill-global-creator/scripts/global_topics.py subreddit --
 
 ## 第 6 步：去 AI 味（强制）
 
-按 `skill-global-deai` 走三件套（减法删指纹词、加法只标 [💬] 位、补问句），然后：
+`x-style-rewrite` 写的稿子只跑下面的检查，不改写。其他稿子按 `skill-global-deai` 走三件套（减法删指纹词、加法只标 [💬] 位、补问句），然后：
 
 ```bash
 python skills/shared/scripts/deai_check.py check --file outputs/<主题>/x.md --platform x

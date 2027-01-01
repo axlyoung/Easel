@@ -4,8 +4,6 @@ description: >
   X（Twitter）AI 方向内容：写单推、串推（thread）、引用评论、回复，按新号阶段控节奏，过去 AI 味自查后
   生成预填发帖链接由人点发布。当用户说“发推/发 X/写推文/写个 thread/串推/推特/回复这条推/X 涨粉”时使用。
 layer: publish
-version: 0.1.0
-profile_aware: true
 ---
 
 # X 发布（AI 方向）
@@ -23,11 +21,11 @@ profile_aware: true
 
 1. **查阶段**：`python skills/shared/scripts/cadence_gate.py check --platform x --type post`（串推用 `--type thread`）。
    block / wait 先告诉用户，再决定是存草稿排期还是继续写。
-2. **写**（规则见下表和 playbook），存 `outputs/<主题>/x.md`；串推每条之间用单独一行 `---`。
+2. **写**：画像有同语言的 `voice/corpus.md`（英文是 `voice-en/`）就交给 `x-style-rewrite` 写，写完跳到第 4 步，不做第 3 步的改写；没有就按下表和 playbook 写。存 `outputs/<主题>/x.md`；串推每条之间用单独一行 `---`。
 3. **去 AI 味**：按 `skill-global-deai`，然后
    `python skills/shared/scripts/deai_check.py check --file outputs/<主题>/x.md --platform x`，exit 1 就改。
 4. **交付**：定稿 + 自查摘要 + 2 个备选首条（首条决定一切）+ 建议发布时间。`deai_check` 会卡：图 >1 张判 fail，单推 >200 加权字提醒再砍。
-5. **用户填完 [📝][💬] 后过闸**：
+5. **用户填完 [📝][💬] 后过闸**（`x-style-rewrite` 的稿子没有这些标记，用户认可即可；没过就回到它那里只改那一句）：
    ```bash
    python skills/shared/scripts/deai_check.py check --file outputs/<主题>/x.md --platform x --mode publish
    python skills/shared/scripts/content_guard.py scan --file outputs/<主题>/x.md

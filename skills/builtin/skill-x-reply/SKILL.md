@@ -6,8 +6,6 @@ description: >
   生成官方回复链接由人点发，发完登记。当用户说“回复别人/X 回复任务/今天回谁/帮我回这条推/养号回复/
   加个对标账号/目标名单/自动回复/回复队列”时使用。
 layer: publish
-version: 0.2.0
-profile_aware: true
 ---
 
 # X 每日回复任务
@@ -39,7 +37,7 @@ python skills/builtin/skill-x-reply/scripts/x_reply.py targets list
    内容包括：当前阶段、今天建议回几条（S0 5–10 条，S1 10–20 条，S2 起 15–30 条）、已经回了几条、
    分到三个时段各几条，以及按“最久没回”排好的主页链接。今天已经回过的人会被跳过。
 2. **用户去看主页，把想回的推文贴过来**：链接加原文，截图也行。只回近 24 小时的帖子，最好是对方刚发 15–60 分钟内的。
-3. **写 2 个回复备选**，存 `outputs/x-replies/<日期>/<对方>-<推文ID>.md`，写法见下表。用户没有相关经历的，就用“精确追问”的写法，不编实测。
+3. **写 2 个回复备选**，存 `outputs/x-replies/<日期>/<对方>-<推文ID>.md`，写法见下表。画像有同语言的 `voice/corpus.md` 或 `voice-en/corpus.md` 时，用词和语气照着它写。用户没有相关经历的，就用“精确追问”的写法，不编实测。
 4. **发前检查**（exit 0 才能发；1 = 改稿，3 = 等一等，4 = 不能发）：
    ```bash
    python skills/builtin/skill-x-reply/scripts/x_reply.py check --file <回复.md> --to @对方

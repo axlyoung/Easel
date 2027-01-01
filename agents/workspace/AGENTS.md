@@ -62,6 +62,14 @@
 
 调用视频、音乐或云 TTS 前，从项目根用 `model_registry.py configured --group ... --env-file .env` 脱敏查询。用户点名且已配置就使用；只有一个可用就显式选择；多个可用就列出并询问，不按默认值擅选；零个则提示配置且不发付费请求。选定后整条任务保持同一 provider/model，具体命令按对应 SKILL 执行。
 
+## 按用户本人的文风写稿
+
+当前画像有 `voice/corpus.md`（中文）或 `voice-en/corpus.md`（英文）时，同语言的 X 帖子、微头条、头条文章和 YouTube 口播稿，正文由 `x-style-rewrite` 写：
+
+- 它的成稿是最终措辞。后面的技能可以检查、排版、拆条、发布，**不能再润色、换风格或去 AI 味**，包括 `text-polisher`、`style-transfer`、`social-content`、`skill-global-deai`。检查没通过，回到 `x-style-rewrite` 只改那一句。
+- X 的节奏、查重、审稿和发布仍按 `skill-x-publisher`、`skill-x-reply` 执行，不用 `web_publisher.py` 操作 X 网页。
+- `voice/`、`voice-en/` 只在写稿时读取，不整段贴进回复，不提交进 Git。
+
 ## 制作与自检
 
 制作流程：凝练 Profile → 明确主题/规格/风格/受众/红线/输出 → 按 SKILL 产出 → 自检 → 仅失败时返工一次。

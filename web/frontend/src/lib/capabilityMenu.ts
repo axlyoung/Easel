@@ -182,6 +182,12 @@ export const CAPABILITY_MENU: { meta?: unknown; tabs: CapabilityTab[] } = {
        "status": "ready"
       },
       {
+       "skill": "x-style-rewrite",
+       "label": "按我的风格写",
+       "desc": "按用户本人的固定文风写稿：对照画像里的风格原文，把选好的文案写成 X 帖子、微头条、头条文章或英文 YouTube 口播稿， 逐句检查，只重写不像的句子。当用户说“按我的风格写/用我的文风/写成微头条/写 YouTube 口播/改写这篇/建",
+       "status": "ready"
+      },
+      {
        "skill": "style-transfer",
        "label": "文案风格迁移",
        "desc": "文案风格迁移：把一段文案从一种风格改写成另一种风格（严肃→搞笑、书面→口语、文艺→直白、正式→社交媒体感）， 支持风格参考（给一段目标风格的示例文本）。 使用时机：用户说\"改成搞笑风格\"、\"换个风格\"、\"风格迁移\"、\"改",
@@ -450,6 +456,18 @@ export const CAPABILITY_MENU: { meta?: unknown; tabs: CapabilityTab[] } = {
        "skill": "skill-trending-topics",
        "label": "热榜选题",
        "desc": "抓取微博、抖音、知乎、头条、B站实时热搜，筛选与创作者赛道相关的热点，输出二创选题建议。 当用户说\"今天有什么热搜\"\"热点\"\"最近大家在聊什么\"\"追热点\"\"蹭热点\"\"二创选题\"\"热搜榜\"时使用。 和 skill-news",
+       "status": "ready"
+      },
+      {
+       "skill": "x-topic-hunter",
+       "label": "X 选题（中文区）",
+       "desc": "给 X 中文区选题：看每日跨平台清单和 X榜单，找出今天什么话题在爆，再回国内平台找写得透的对标文，给 1 到 3 条候选， 每条带来源、角度、争议点和禁区判定。当用户说“X 今天发什么/X 选题/看 X榜单/X 中文区在聊什么/找对标文/",
+       "status": "ready"
+      },
+      {
+       "skill": "repo-review",
+       "label": "GitHub 项目评测",
+       "desc": "给 YouTube 评测栏目研究一个 GitHub AI 项目：挑候选、取客观数据、读协议判断能否商用、判断适合 Vercel 还是 Cloudflare、 设计做成网站的架构、给商用前景打星、列优缺点和评论点，写成一张评测卡。当用户说“选",
        "status": "ready"
       },
       {

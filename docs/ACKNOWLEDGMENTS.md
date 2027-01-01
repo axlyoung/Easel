@@ -47,6 +47,7 @@ Easel 的 SKILL 集合在自研基础上，参考、改编或借鉴了大量优�
 | [Huzaifa785/context-compressor](https://github.com/Huzaifa785/context-compressor) | text-condenser | 上下文压缩 |
 | [neopunisher/Open-Text-Summarizer](https://github.com/neopunisher/Open-Text-Summarizer) | text-condenser | 开源文本摘要 |
 | [mathsyouth/awesome-text-summarization](https://github.com/mathsyouth/awesome-text-summarization) | text-condenser | 摘要方法综述 |
+| [adsorgcn/WorkBuddy](https://github.com/adsorgcn/WorkBuddy) | x-style-rewrite / x-topic-hunter | 「X运营专家」（iLang Inc.，MIT）：X 文案结构整理自其规则；选题脚本移植改编 |
 | [nashsu/Viral_Writer_Skill](https://github.com/nashsu/Viral_Writer_Skill) | social-content | 公众号/小红书/抖音差异化 |
 | [maomao52088/xiaohongshu-automation-skills](https://github.com/maomao52088/xiaohongshu-automation-skills) | social-content | 小红书选题/文案/复盘 |
 | [op7418/guizang-social-card-skill](https://github.com/op7418/guizang-social-card-skill) | social-content | 小红书轮播 + 公众号封面规格 |

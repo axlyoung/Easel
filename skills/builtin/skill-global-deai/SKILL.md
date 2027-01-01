@@ -6,8 +6,6 @@ description: >
   当用户说“去 AI 味/去AI化/太像 AI/de-AI/humanize/改得像人写的/发之前查一下”，或任何海外平台稿件交付前使用。
   中文公众号长文仍可用 text-polisher；本技能侧重海外平台与英文。
 layer: produce
-version: 0.1.0
-profile_aware: true
 ---
 
 # 去 AI 味（海外平台版）
@@ -21,6 +19,8 @@ profile_aware: true
 - 任何要发到 X / LinkedIn / Blogger / Reddit 的稿子，交付前**强制**跑一遍（总编排 `skill-global-creator` 第 6 步）
 - 用户贴来别人写的或 AI 写的初稿，要去 AI 味
 - 用户问“这段像不像 AI 写的”
+
+**例外**：`x-style-rewrite` 按用户风格原文写的稿子，只跑 `deai_check.py`，不做下面的减法、加法和补问句。没通过就回到 `x-style-rewrite` 只改那一句。
 
 ## 怎么跑
 
