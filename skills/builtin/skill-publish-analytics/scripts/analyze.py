@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
+import account_registry  # noqa: E402
 import social_stats as ss  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -97,6 +98,14 @@ def _score(entry):
 
 def _filter_profile(entries, profile):
     return [e for e in entries if e.get("profile") == profile] if profile else entries
+
+
+def _filter_account(entries, explicit):
+    try:
+        account = account_registry.requested_account(explicit)
+    except account_registry.AccountError as error:
+        sys.exit(f"错误：{error}")
+    return [e for e in entries if account_registry.account_of(e) == account] if account else entries
 
 
 def _coverage_report(entries):
@@ -220,14 +229,22 @@ def analyze_growth(entries, follower_data):
     for s in snaps:
         dt = _parse_dt(s.get("recorded_at", ""))
         if dt and s.get("followers") is not None:
-            parsed.append((dt, s.get("followers"), _platform_key(s.get("platform")), s.get("profile")))
+            parsed.append((dt, s))
     parsed.sort(key=lambda x: x[0])
 
-    def followers_at(before_dt, platform, profile, after=False, within=None):
+    def same_account(entry, snap):
+        """粉丝是账号的：必须同平台、同账号。两边都记了账号就不用管画像（一个账号可绑多个画像）；
+        有一边是没记账号的旧数据，再用画像区分。"""
+        if _platform_key(entry.get("platform")) != _platform_key(snap.get("platform")) \
+                or account_registry.account_of(entry) != account_registry.account_of(snap):
+            return False
+        if entry.get("account") and snap.get("account"):
+            return True
+        return not entry.get("profile") or entry.get("profile") == snap.get("profile")
+
+    def followers_at(before_dt, entry, after=False, within=None):
         """after=False: 取 before_dt 前最近；after=True: 取窗口内最近一个。"""
-        platform = _platform_key(platform)
-        cand = [(dt, f) for dt, f, pf, pr in parsed
-                if pf == platform and (not profile or pr == profile)]
+        cand = [(dt, s.get("followers")) for dt, s in parsed if same_account(entry, s)]
         if after:
             hi = before_dt + within
             pts = [(dt, f) for dt, f in cand if before_dt < dt <= hi]
@@ -240,16 +257,16 @@ def analyze_growth(entries, follower_data):
         dt = _parse_dt(e.get("published_at", ""))
         if not dt:
             continue
-        base = followers_at(dt, e.get("platform"), e.get("profile"))
+        base = followers_at(dt, e)
         row = {"id": e.get("id"), "title": e.get("title"),
                "platform": e.get("platform"),
+               "account": e.get("account") or "",
                "published_at": e.get("published_at"),
                "type": e.get("type"), "tags": e.get("tags", [])}
         for label, win in (("24h", timedelta(hours=24)),
                            ("48h", timedelta(hours=48)),
                            ("7d", timedelta(days=7))):
-            after = followers_at(dt, e.get("platform"), e.get("profile"),
-                                 after=True, within=win)
+            after = followers_at(dt, e, after=True, within=win)
             row[f"delta_{label}"] = ss.delta(after, base) if base is not None else None
         ranking.append(row)
 
@@ -306,7 +323,7 @@ def _run(modes, args):
     if data_path == DEFAULT_DATA and not data_path.exists() and LEGACY_DATA.exists():
         data_path = LEGACY_DATA
     data = load(data_path, "publish-log.json")
-    entries = _filter_profile(data.get("entries", []), args.profile)
+    entries = _filter_account(_filter_profile(data.get("entries", []), args.profile), args.account)
     out = {"summary": _summary(entries)}
     if "time" in modes:
         out["mode_A_time"] = analyze_time(entries)
@@ -334,6 +351,7 @@ def build_parser():
     p.add_argument("--data", default=str(DEFAULT_DATA))
     p.add_argument("--follower-log", dest="follower_log", default=str(DEFAULT_FOLLOWER))
     p.add_argument("--profile", help="按 profile 字段过滤")
+    p.add_argument("--account", help="只分析这个账号（账号标识）；缺省取 EASEL_ACCOUNT，都没有则看全部")
     sub = p.add_subparsers(dest="cmd", required=True)
     for name, modes, help_ in (
         ("time", ["time"], "模式 A 最佳发布时段"),

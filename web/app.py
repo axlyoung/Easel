@@ -5697,7 +5697,7 @@ def _read_publish_status(account: str) -> dict:
     return {'state': 'unknown', 'message': ''}
 
 
-def _record_successful_publish(title: str, body: str, cfg: dict, profile: str = '',
+def _record_successful_publish(account: str, title: str, body: str, cfg: dict, profile: str = '',
                                tags: str = '', ptype: str = '',
                                status: str = 'published') -> None:
     try:
@@ -5710,7 +5710,7 @@ def _record_successful_publish(title: str, body: str, cfg: dict, profile: str = 
                                         tags=tags, ptype=ptype,
                                         source='publish-page', profile=profile,
                                         data_path=SCHEDULE_FILE, forward_log=status == 'published',
-                                        status=status)
+                                        status=status, account=account)
     except Exception:
         pass
 
@@ -5746,7 +5746,7 @@ def _run_publish_bg(account: str, cmd: list, title: str, body: str, cfg: dict,
     except OSError:
         pass
     if ok:
-        _record_successful_publish(title, body, cfg, profile, tags, ptype)
+        _record_successful_publish(account, title, body, cfg, profile, tags, ptype)
 
 
 def _start_async_publish(account: str, cmd: list, title: str, body: str, cfg: dict,
@@ -5927,7 +5927,7 @@ async def api_publish(account: str, req: PublishRequest):
     except Exception:
         pass
     if ok:
-        _record_successful_publish(title, req.body, cfg, profile, tags, publish_type,
+        _record_successful_publish(account, title, req.body, cfg, profile, tags, publish_type,
                                    status='draft' if is_draft else 'published')
     return {'ok': ok, 'message': ('已存草稿' if is_draft else '发布成功') if ok else '发布失败（见 detail）',
             'detail': detail}
@@ -6224,6 +6224,16 @@ class ScheduleItem(BaseModel):
     source: str = "manual"         # manual | publish-page | chat | scheduler
     event_type: str = ""           # event 专属：节日/电商/平台活动/行业
     end_date: str = ""             # event 专属：活动区间结束日
+    account: str | None = None     # 发到该平台的哪个账号（账号标识）；不传表示不改
+
+
+def _schedule_account(account: str | None, platform: str) -> str:
+    """排期里的账号要和平台对得上，换了平台就清掉。已删除的账号保留，历史记录还认得出。"""
+    try:
+        matches = account and account_registry.split_id(account)[0] == account_registry.platform_code(platform)
+    except account_registry.AccountError:
+        matches = False
+    return account if matches else ""
 
 
 @app.get("/api/schedule")
@@ -6250,6 +6260,7 @@ async def api_schedule_create(req: ScheduleItem):
             "source": req.source if req.source in {"manual", "publish-page", "chat", "scheduler"} else "manual",
             "event_type": req.event_type,
             "end_date": req.end_date,
+            "account": _schedule_account(req.account, req.platform),
         }
         items.append(item)
         _write_schedule(items)
@@ -6274,6 +6285,8 @@ async def api_schedule_update(sid: str, req: ScheduleItem):
                     "url": req.url,
                     "event_type": req.event_type,
                     "end_date": req.end_date,
+                    "account": _schedule_account(
+                        it.get("account") if req.account is None else req.account, req.platform),
                 })
                 _write_schedule(items)
                 return it

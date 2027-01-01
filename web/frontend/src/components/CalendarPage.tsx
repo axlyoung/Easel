@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { fetchSchedule, createSchedule, updateSchedule, deleteSchedule, fetchScheduleContext } from '../lib/api';
-import type { ScheduleItem, ScheduleInput, ScheduleContext } from '../lib/api';
+import { fetchAccounts, fetchSchedule, createSchedule, updateSchedule, deleteSchedule, fetchScheduleContext } from '../lib/api';
+import { accountsByPlatformName, accountTitle, scheduleTitle } from '../lib/accounts';
+import type { AccountItem, ScheduleItem, ScheduleInput, ScheduleContext } from '../lib/api';
 import { IconCalendar, IconTrash, IconChevron } from './icons';
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
@@ -25,7 +26,7 @@ const kindOf = (it: ScheduleItem) => (it.kind === 'event' ? 'event' : 'content')
 const MAX_VISIBLE = 3;   // 每格最多显示几条，超出折叠成「+N 更多」→ 点开当天详情
 const EMPTY: ScheduleInput = {
   title: '', date: '', platform: '', time: '', status: 'idea', note: '',
-  kind: 'content', url: '', source: 'manual', event_type: '', end_date: '',
+  kind: 'content', url: '', source: 'manual', event_type: '', end_date: '', account: '',
 };
 
 export default function CalendarPage() {
@@ -36,12 +37,14 @@ export default function CalendarPage() {
   const [form, setForm] = useState<ScheduleInput | null>(null);        // 弹窗表单（null=关闭）
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
+  const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [ctx, setCtx] = useState<ScheduleContext | null>(null);
   const [showSuggest, setShowSuggest] = useState(true);
   const [dayView, setDayView] = useState<string | null>(null);   // 展开查看某天全部（date，null=关闭）
 
   const load = useCallback(() => {
     fetchSchedule().then(setItems).catch(() => {});
+    fetchAccounts().then(setAccounts).catch(() => {});
     fetchScheduleContext(14).then(setCtx).catch(() => {});
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -96,7 +99,7 @@ export default function CalendarPage() {
         style={{ ['--ev' as string]: STATUS_META[it.status]?.color || 'var(--text-tertiary)' }}
         onClick={(e) => { e.stopPropagation(); openEdit(it); }}>
         <span className="cal-event-dot" />
-        <span className="cal-event-title">{it.platform ? `[${it.platform}] ` : ''}{it.title}</span>
+        <span className="cal-event-title">{it.platform ? `[${scheduleTitle(accounts, it.platform, it.account)}] ` : ''}{it.title}</span>
         {it.status === 'published' && it.source && SOURCE_LABEL[it.source]
           && <span className="cal-src">{SOURCE_LABEL[it.source]}</span>}
       </div>
@@ -122,6 +125,7 @@ export default function CalendarPage() {
   const shift = (n: number) => setCursor((c) => new Date(c.getFullYear(), c.getMonth() + n, 1));
   const todayStr = ymd(today);
   const isEvent = form?.kind === 'event';
+  const formAccounts = form ? accountsByPlatformName(accounts, form.platform) : [];
   const suggestions = ctx?.suggestions || [];
 
   return (
@@ -266,7 +270,7 @@ export default function CalendarPage() {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
                   {PLATFORMS.map((p) => (
                     <button key={p} className={`chip ${form.platform === p ? 'active' : ''}`}
-                      onClick={() => setForm({ ...form, platform: form.platform === p ? '' : p })}>{p}</button>
+                      onClick={() => setForm({ ...form, platform: form.platform === p ? '' : p, account: '' })}>{p}</button>
                   ))}
                 </div>
               </>
@@ -276,9 +280,22 @@ export default function CalendarPage() {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
                   {PLATFORMS.map((p) => (
                     <button key={p} className={`chip ${form.platform === p ? 'active' : ''}`}
-                      onClick={() => setForm({ ...form, platform: form.platform === p ? '' : p })}>{p}</button>
+                      onClick={() => setForm({ ...form, platform: form.platform === p ? '' : p, account: '' })}>{p}</button>
                   ))}
                 </div>
+                {formAccounts.length > 1 && (
+                  <>
+                    <label className="field-label">账号</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                      {formAccounts.map((item) => (
+                        <button key={item.id} className={`chip ${form.account === item.id ? 'active' : ''}`}
+                          onClick={() => setForm({ ...form, account: form.account === item.id ? '' : item.id })}>
+                          {item.label || (item.isDefault ? '默认账号' : accountTitle(item))}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
                 <label className="field-label">状态</label>
                 <div style={{ display: 'flex', gap: 7 }}>
                   {Object.entries(STATUS_META).map(([k, m]) => (

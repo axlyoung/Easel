@@ -52,6 +52,8 @@ python skills/shared/scripts/cadence_gate.py account --platform x --created 2026
 python skills/shared/scripts/cadence_gate.py account --platform reddit --created 2026-10-12 --karma 1
 ```
 
+X 有多个账号时，`account` / `check` / `record` 都加 `--account <账号标识>`（或带 `EASEL_ACCOUNT`），每个号单独算阶段和配额；`plan` 不指定就把所有账号都列出来。
+
 阶段决定能做什么，**不是内容决定**。S0 的 Reddit 号再好的稿子也只能留着，先去评论。
 完整的爬坡节奏、封号触发点、被限流后怎么恢复，见 @references/cadence-playbook.md。
 

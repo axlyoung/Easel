@@ -11,6 +11,7 @@
   export-followers  从权威快照导出 publish-analytics 使用的 follower-log.json
 
 快照路径: <项目根>/outputs/_analytics/snapshots/{profile}/{platform}/{date}.json
+追加的账号存到 {platform}--a1b2c3/ 下，各账号的曲线分开算；用 --account 或 EASEL_ACCOUNT 指定。
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
+import account_registry  # noqa: E402
 import social_stats as ss  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -48,6 +50,33 @@ def snap_dir(profile: str, platform: str | None = None, *, for_write: bool = Fal
     if not for_write and not current.exists() and legacy.exists():
         return legacy
     return current
+
+
+def _wanted_account(explicit: str | None) -> str:
+    try:
+        return account_registry.requested_account(explicit)
+    except account_registry.AccountError as error:
+        sys.exit(f"错误：{error}")
+
+
+def _one_account(snaps: list, platform: str | None, explicit: str | None) -> list:
+    """按平台/账号筛快照。同平台混着几个账号的数据时要求指定，不能连成一条曲线。"""
+    if platform:
+        code = account_registry.platform_code(platform)
+        snaps = [s for s in snaps if s.get("platform") == platform
+                 or (code and account_registry.platform_code(s.get("platform") or "") == code)]
+    account = _wanted_account(explicit)
+    if account:
+        return [s for s in snaps if account_registry.account_of(s) == account]
+    seen = {}
+    for s in snaps:
+        key = account_registry.account_of(s)
+        seen.setdefault(key.partition("--")[0], {})[key] = account_registry.account_title(s)
+    for accounts in seen.values():
+        if len(accounts) > 1:
+            options = "；".join(f"--account {key}（{title}）" for key, title in accounts.items())
+            sys.exit(f"错误：这个平台有多个账号的快照，请指定看哪一个：{options}")
+    return snaps
 
 
 def atomic_write(path: Path, data: dict) -> None:
@@ -75,7 +104,8 @@ def load_snapshots(profile: str) -> list:
             try:
                 with open(fp, encoding="utf-8") as f:
                     snap = json.load(f)
-                key = (snap.get("date") or fp.stem, snap.get("platform") or "unknown")
+                key = (snap.get("date") or fp.stem, snap.get("platform") or "unknown",
+                       account_registry.account_of(snap))
                 by_key[key] = snap
             except (json.JSONDecodeError, OSError):
                 print(f"警告：跳过无法解析的快照 {fp}", file=sys.stderr)
@@ -88,7 +118,11 @@ def load_snapshots(profile: str) -> list:
 def cmd_snapshot(args) -> None:
     profile = args.profile or "default"
     d = args.date or date.today().isoformat()
-    prev = load_snapshots(profile)
+    account = account_registry.active_account(args.platform, args.account)
+    # 只和同平台、同账号的上一次快照比
+    prev = [s for s in load_snapshots(profile) if s.get("platform") == args.platform
+            and account_registry.account_of(s) == account_registry.account_of(
+                {"platform": args.platform, "account": account})]
     metrics = {}
     for k, v in (("followers", args.followers),
                  ("total_likes", args.total_likes),
@@ -103,7 +137,7 @@ def cmd_snapshot(args) -> None:
         except (OSError, json.JSONDecodeError) as e:
             sys.exit(f"错误：无法读取 --posts 文件：{e}")
 
-    snap = {"date": d, "platform": args.platform, "profile": profile,
+    snap = {"date": d, "platform": args.platform, "profile": profile, "account": account,
             "account_metrics": metrics, "post_snapshots": posts}
 
     # 与最近一条历史快照对比 delta（排除同日的旧值）
@@ -118,7 +152,9 @@ def cmd_snapshot(args) -> None:
         for k in metrics:
             deltas[k] = ss.delta(metrics.get(k), lm.get(k))
 
-    path = snap_dir(profile, args.platform, for_write=True) / f"{d}.json"
+    suffix = account.partition("--")[2]
+    folder = f"{args.platform}--{suffix}" if suffix else args.platform
+    path = snap_dir(profile, folder, for_write=True) / f"{d}.json"
     atomic_write(path, snap)
     print(json.dumps({"ok": True, "path": str(path), "snapshot": snap,
                       "delta_vs_last": deltas or None,
@@ -131,9 +167,7 @@ def cmd_snapshot(args) -> None:
 # --------------------------------------------------------------------------- #
 def cmd_trend(args) -> None:
     profile = args.profile or "default"
-    snaps = load_snapshots(profile)
-    if args.platform:
-        snaps = [s for s in snaps if s.get("platform") == args.platform]
+    snaps = _one_account(load_snapshots(profile), args.platform, args.account)
     # 时间窗口
     if args.since:
         snaps = [s for s in snaps if s.get("date", "") >= args.since]
@@ -209,9 +243,7 @@ def _match_post(post_snaps, title):
 
 def cmd_lifecycle(args) -> None:
     profile = args.profile or "default"
-    snaps = load_snapshots(profile)
-    if args.platform:
-        snaps = [s for s in snaps if s.get("platform") == args.platform]
+    snaps = _one_account(load_snapshots(profile), args.platform, args.account)
     metric = args.metric
 
     # 找目标帖子的发布日期与逐日指标
@@ -276,6 +308,7 @@ def cmd_export_followers(args) -> None:
     if args.profile:
         names = {_safe_segment(args.profile, "default")}
 
+    account = _wanted_account(getattr(args, "account", None))
     rows = []
     for profile in sorted(names):
         for snap in load_snapshots(profile):
@@ -286,9 +319,12 @@ def cmd_export_followers(args) -> None:
                 continue
             if args.platform and platform != args.platform:
                 continue
+            if account and account_registry.account_of(snap) != account:
+                continue
             row = {
                 "profile": snap.get("profile") or profile,
                 "platform": platform,
+                "account": snap.get("account") or "",
                 "recorded_at": snap.get("date"),
                 "followers": followers,
             }
@@ -356,6 +392,7 @@ def build_parser():
     s = sub.add_parser("snapshot", help="记录当日账号指标快照")
     s.add_argument("--profile", default="default")
     s.add_argument("--platform", required=True)
+    s.add_argument("--account", help="哪个账号的数据（账号标识）；缺省取 EASEL_ACCOUNT")
     s.add_argument("--date", help="YYYY-MM-DD，默认今天")
     s.add_argument("--followers", type=int)
     s.add_argument("--total-likes", dest="total_likes", type=int)
@@ -366,6 +403,7 @@ def build_parser():
     t = sub.add_parser("trend", help="增长趋势分析")
     t.add_argument("--profile", default="default")
     t.add_argument("--platform")
+    t.add_argument("--account", help="看哪个账号；缺省取 EASEL_ACCOUNT")
     t.add_argument("--metric", default="followers",
                    help="followers/total_likes/total_posts")
     t.add_argument("--since")
@@ -376,6 +414,7 @@ def build_parser():
     lc.add_argument("--profile", default="default")
     lc.add_argument("--post-title", dest="post_title", required=True)
     lc.add_argument("--platform", help="平台过滤；同一画像有多平台时建议指定")
+    lc.add_argument("--account", help="看哪个账号；缺省取 EASEL_ACCOUNT")
     lc.add_argument("--metric", default="likes",
                     help="likes/collects/comments/shares")
     lc.set_defaults(func=cmd_lifecycle)
@@ -383,6 +422,7 @@ def build_parser():
     ex = sub.add_parser("export-followers", help="导出归因分析所需 follower-log.json")
     ex.add_argument("--profile", help="只导出指定画像；默认全部")
     ex.add_argument("--platform", help="只导出指定平台；默认全部")
+    ex.add_argument("--account", help="只导出指定账号；缺省取 EASEL_ACCOUNT，都没有则导出全部")
     ex.add_argument("--output", help="输出路径（默认 outputs/_analytics/follower-log.json）")
     ex.set_defaults(func=cmd_export_followers)
     return p

@@ -24,7 +24,20 @@ import threading
 import time
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _find_root() -> Path:
+    """项目根。技能同步到 Agent 工作区后目录会少一层，所以按标记找，不数层数：
+    找错了会读不到登记簿，误以为平台只有默认账号。"""
+    env = os.environ.get("EASEL_ROOT")
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve()
+    return next((parent for parent in here.parents
+                 if (parent / "outputs").exists() or (parent / "setup.sh").exists()), here.parents[3])
+
+
+PROJECT_ROOT = _find_root()
 REGISTRY_FILE = PROJECT_ROOT / "outputs" / "_accounts.json"
 ENV_ACCOUNT = "EASEL_ACCOUNT"
 
@@ -32,6 +45,13 @@ PLATFORM_NAMES = {
     "xiaohongshu": "小红书", "douyin": "抖音", "kuaishou": "快手", "weixin-channels": "微信视频号",
     "zhihu": "知乎", "juejin": "掘金", "twitter-x": "推特 X", "bilibili": "B站",
     "toutiao": "今日头条", "wechat-oa": "微信公众号",
+}
+# 发布记录、快照里平台有中文名、代码、简称几种写法，统一认到登记簿的平台代码。
+_PLATFORM_ALIASES = {
+    **{name.lower(): code for code, name in PLATFORM_NAMES.items()},
+    "x": "twitter-x", "twitter": "twitter-x", "推特": "twitter-x", "xhs": "xiaohongshu",
+    "redbook": "xiaohongshu", "视频号": "weixin-channels", "wechat_channels": "weixin-channels",
+    "公众号": "wechat-oa", "wechat": "wechat-oa", "哔哩哔哩": "bilibili", "头条": "toutiao",
 }
 MAX_LABEL = 30
 _ID_RE = re.compile(r"([a-z]+(?:-[a-z]+)*)(?:--([0-9a-f]{6}))?")
@@ -181,24 +201,61 @@ def describe(account: dict) -> str:
     return f"{name}「{label}」" if label else name
 
 
-def active_account(platform: str) -> str:
-    """当前脚本该用的账号标识。指定错了或该指定没指定 → 退出，绝不猜。"""
-    chosen = (os.environ.get(ENV_ACCOUNT) or "").strip()
-    try:
-        if chosen:
-            if get(chosen)["platform"] != platform:
-                raise AccountError(f"{ENV_ACCOUNT}={chosen} 不是{PLATFORM_NAMES[platform]}的账号")
-            return chosen
-        accounts = list_accounts(platform)
-    except AccountError as error:
-        raise SystemExit(f"ERROR: {error}") from error
+def platform_code(platform: str) -> str:
+    """平台的任意写法 → 登记簿的平台代码；登记簿里没有的平台（如 LinkedIn）返回空。"""
+    name = (platform or "").strip().lower()
+    return name if name in PLATFORM_NAMES else _PLATFORM_ALIASES.get(name, "")
+
+
+def requested_account(explicit: str | None = "") -> str:
+    """调用方点名的账号（参数优先，其次 EASEL_ACCOUNT），没点名返回空。"""
+    chosen = (explicit or os.environ.get(ENV_ACCOUNT) or "").strip()
+    return get(chosen)["id"] if chosen else ""
+
+
+def resolve_account(platform: str, explicit: str | None = "") -> str:
+    """该平台这次用哪个账号。指定错了或该指定没指定就报错，绝不猜；没有登记的平台返回空。"""
+    code = platform_code(platform)
+    if not code:
+        if explicit:
+            raise AccountError(f"{platform}不支持多个账号，不用指定")
+        return ""
+    chosen = requested_account(explicit)
+    if chosen:
+        if split_id(chosen)[0] != code:
+            raise AccountError(f"{ENV_ACCOUNT}={chosen} 不是{PLATFORM_NAMES[code]}的账号")
+        return chosen
+    accounts = list_accounts(code)
     if len(accounts) > 1:
         options = "\n".join(
             f"  {ENV_ACCOUNT}={item['id']}  {describe(item)}"
             f"  画像：{'、'.join(item['personas']) or '未绑定'}" for item in accounts)
-        raise SystemExit(f"ERROR: {PLATFORM_NAMES[platform]}有 {len(accounts)} 个账号，"
-                         f"请用环境变量指定要用哪一个：\n{options}")
-    return platform
+        raise AccountError(f"{PLATFORM_NAMES[code]}有 {len(accounts)} 个账号，"
+                           f"请用环境变量指定要用哪一个：\n{options}")
+    return code
+
+
+def active_account(platform: str, explicit: str | None = "") -> str:
+    """resolve_account 的命令行版：出错直接退出。"""
+    try:
+        return resolve_account(platform, explicit)
+    except AccountError as error:
+        raise SystemExit(f"ERROR: {error}") from error
+
+
+def account_of(entry: dict) -> str:
+    """一条记录（发布记录 / 排期 / 快照）属于哪个账号；没记账号的旧记录算平台的默认账号。"""
+    return entry.get("account") or platform_code(entry.get("platform") or "")
+
+
+def account_title(entry: dict) -> str:
+    """记录所属账号的显示名。默认账号没起备注名时就是平台名，与从前一样。"""
+    platform = entry.get("platform") or "未标平台"
+    try:
+        account = get(account_of(entry))
+    except AccountError:
+        return f"{platform}「已删除的账号」" if entry.get("account") else platform
+    return f"{platform}「{account['label']}」" if account["label"] else platform
 
 
 def path_for(account: str, path: Path) -> Path:

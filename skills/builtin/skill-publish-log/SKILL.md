@@ -105,6 +105,7 @@ layer: attribute
       },
       "skill_source": "skill-card-xiaohongshu",
       "profile": "my-xhs-account",
+      "account": "xiaohongshu",
       "tags": ["AI", "工具推荐"],
       "notes": ""
     }
@@ -123,6 +124,7 @@ layer: attribute
 - `initial_metrics`：发布时的初始数据（可部分为空）
 - `skill_source`：产出该内容的 SKILL（可为空）
 - `profile`：关联的账号 Profile（可为空）
+- `account`：发到了哪个账号（账号标识）；旧记录没有这一项，算该平台的默认账号
 - `tags`：内容标签
 - `notes`：备注
 
@@ -141,11 +143,11 @@ LLM 只负责解析用户意图 → 组织参数 → 解读脚本返回的 JSON 
 python3 skills/builtin/skill-publish-log/scripts/log.py record --platform 小红书 --title "标题" \
   --type 图文 --url "https://..." --views 1000 --likes 120 \
   --comments 30 --shares 10 --tags "AI,工具推荐" [--published-at ISO时间] \
-  [--skill-source skill-xxx] [--profile 画像名] [--notes 备注]
+  [--skill-source skill-xxx] [--profile 画像名] [--account 账号标识] [--notes 备注]
 
 # 查询（按平台/时间/关键词/画像过滤，--latest 取最近一条）
 python3 skills/builtin/skill-publish-log/scripts/log.py query --platform 小红书 --since 2026-07-01 \
-  [--until 2026-07-31] [--keyword AI] [--profile 画像名] [--latest] [--limit N]
+  [--until 2026-07-31] [--keyword AI] [--profile 画像名] [--account 账号标识] [--latest] [--limit N]
 
 # 统计（按 platform/type/month 聚合数量 + 互动总量 + 平均综合分）
 python3 skills/builtin/skill-publish-log/scripts/log.py stat --by platform --since 2026-07-01

@@ -6,7 +6,7 @@ LLM 只负责解析用户意图、组织参数、解读结果。
 
 子命令:
   record   写入一条发布记录（id 自增，原子写）
-  query    按平台/时间/关键词/profile 过滤记录
+  query    按平台/账号/时间/关键词/profile 过滤记录
   stat     按平台/类型/月份聚合数量与互动总量
 
 数据文件默认 <项目根>/outputs/_analytics/publish-log.json，可用 --data 覆盖。
@@ -22,6 +22,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
+import account_registry  # noqa: E402
 import social_stats as ss  # noqa: E402
 
 # PROJECT_ROOT：优先 EASEL_ROOT env，否则按 __file__ 上溯（workspace 拍平副本会算错，
@@ -89,6 +90,7 @@ def _parse_dt(s: str):
 # --------------------------------------------------------------------------- #
 def cmd_record(args) -> None:
     path = Path(args.data)
+    account = account_registry.active_account(args.platform, args.account)
     data = load(path)
     new_id = max((e.get("id", 0) for e in data["entries"]), default=0) + 1
 
@@ -108,6 +110,7 @@ def cmd_record(args) -> None:
         "initial_metrics": metrics,
         "skill_source": args.skill_source or "",
         "profile": args.profile or "",
+        "account": account,
         "persona_check": {
             "score": args.persona_score,
             "verdict": args.persona_verdict or "",
@@ -129,8 +132,14 @@ def _filter(entries, args):
     since = _parse_dt(args.since) if args.since else None
     until = _parse_dt(args.until) if args.until else None
     kw = args.keyword.lower() if args.keyword else None
+    try:
+        account = account_registry.requested_account(args.account)
+    except account_registry.AccountError as error:
+        sys.exit(f"错误：{error}")
     out = []
     for e in entries:
+        if account and account_registry.account_of(e) != account:
+            continue
         if args.platform and e.get("platform") != args.platform:
             continue
         if args.profile and e.get("profile") != args.profile:
@@ -227,6 +236,7 @@ def build_parser():
     r.add_argument("--shares", type=int)
     r.add_argument("--skill-source", dest="skill_source")
     r.add_argument("--profile")
+    r.add_argument("--account", help="发到了哪个账号（账号标识）；缺省取 EASEL_ACCOUNT")
     r.add_argument("--persona-score", dest="persona_score", type=int,
                    help="发布前人设一致性评分（skill-persona-check）")
     r.add_argument("--persona-verdict", dest="persona_verdict",
@@ -238,6 +248,7 @@ def build_parser():
     q = sub.add_parser("query", help="过滤查询记录")
     q.add_argument("--platform")
     q.add_argument("--profile")
+    q.add_argument("--account", help="只看这个账号；缺省取 EASEL_ACCOUNT，都没有则看全部")
     q.add_argument("--since", help="起始日期 YYYY-MM-DD")
     q.add_argument("--until", help="结束日期 YYYY-MM-DD")
     q.add_argument("--keyword", help="标题/备注/标签关键词")
@@ -249,6 +260,7 @@ def build_parser():
     s.add_argument("--by", choices=["platform", "type", "month"], default="platform")
     s.add_argument("--platform")
     s.add_argument("--profile")
+    s.add_argument("--account", help="只看这个账号；缺省取 EASEL_ACCOUNT，都没有则看全部")
     s.add_argument("--since")
     s.add_argument("--until")
     s.add_argument("--keyword")

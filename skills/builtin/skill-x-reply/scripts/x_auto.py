@@ -49,7 +49,6 @@ import x_reply as xr  # noqa: E402
 cg, dc = xr.cg, xr.dc
 
 LABEL = "com.easel.x-autoreply"
-PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 # 每个时段开始后 5 分钟跑一次；时段本身见 x_reply.WINDOWS
 RUN_TIMES = [(8, 35), (12, 5), (20, 5)]
 MAX_AGE_H = 12              # 自动找帖只要 12 小时内的（回得越早越有用；超过 24 小时基本没人看）
@@ -67,8 +66,17 @@ def _root() -> Path:
     return Path(os.environ.get("EASEL_ROOT") or xr.PROJECT_ROOT)
 
 
+def _label() -> str:
+    """定时任务名，每个 X 账号各装一个。"""
+    return xr.account_path(Path(LABEL + ".plist")).stem
+
+
+def _plist_file() -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{_label()}.plist"
+
+
 def _dir() -> Path:
-    return _root() / "outputs" / "x-replies"
+    return xr.account_path(_root() / "outputs" / "x-replies")
 
 
 def _now() -> datetime:
@@ -420,7 +428,7 @@ def cmd_run(a) -> int:
         return 0
 
     _, af, _ = xr._paths()
-    me = (cg.load_accounts(af).get("x") or {}).get("handle", "")
+    me = (cg.load_accounts(af).get(cg.account_key("x")) or {}).get("handle", "")
     st = _state()
     seen, replied = st["seen"], _replied_urls()
     q = load_queue(day)
@@ -651,10 +659,10 @@ def cmd_check(_a) -> int:
     print(f"X_BEARER_TOKEN    {_mask(os.environ.get('X_BEARER_TOKEN', ''))}"
           + ("" if os.environ.get("X_BEARER_TOKEN") else "（可选；不配就只处理收件箱）"))
     _, af, _ = xr._paths()
-    acc = cg.load_accounts(af).get("x") or {}
+    acc = cg.load_accounts(af).get(cg.account_key("x")) or {}
     print(f"X 账号            {acc.get('handle') or '未登记 handle'}，注册 {acc.get('created') or '未登记'}")
     print(f"目标名单          {len(xr.load_targets().get('targets', {}))} 个")
-    print(f"定时任务          {'已安装' if PLIST.is_file() else '未安装（x_auto.py install）'}")
+    print(f"定时任务          {'已安装' if _plist_file().is_file() else '未安装（x_auto.py install）'}")
     return 0 if os.environ.get("DEEPSEEK_API_KEY") else 2
 
 
@@ -662,12 +670,14 @@ def _plist(python: str) -> str:
     times = "".join(f"<dict><key>Hour</key><integer>{h}</integer><key>Minute</key><integer>{m}</integer></dict>"
                     for h, m in RUN_TIMES)
     logs = _dir() / "_logs"
+    account = xr.account_registry.active_account("twitter-x")
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>{LABEL}</string>
+<key>Label</key><string>{_label()}</string>
 <key>ProgramArguments</key><array><string>{python}</string><string>{HERE}</string><string>run</string></array>
 <key>WorkingDirectory</key><string>{_root()}</string>
+<key>EnvironmentVariables</key><dict><key>EASEL_ACCOUNT</key><string>{account}</string></dict>
 <key>StartCalendarInterval</key><array>{times}</array>
 <key>StandardOutPath</key><string>{logs}/run.log</string>
 <key>StandardErrorPath</key><string>{logs}/run.err.log</string>
@@ -677,31 +687,32 @@ def _plist(python: str) -> str:
 
 
 def cmd_install(a) -> int:
+    account = xr.account_registry.active_account("twitter-x")
     if sys.platform != "darwin":
         print("非 macOS：用 cron，例如\n" + "\n".join(
-            f"{m} {h} * * * cd {_root()} && {a.python or sys.executable} {HERE} run" for h, m in RUN_TIMES))
+            f"{m} {h} * * * cd {_root()} && EASEL_ACCOUNT={account} {a.python or sys.executable} {HERE} run" for h, m in RUN_TIMES))
         return 0
     (_dir() / "_logs").mkdir(parents=True, exist_ok=True)
-    PLIST.parent.mkdir(parents=True, exist_ok=True)
-    PLIST.write_text(_plist(a.python or sys.executable), encoding="utf-8")
-    subprocess.run(["launchctl", "unload", str(PLIST)], capture_output=True)
-    r = subprocess.run(["launchctl", "load", str(PLIST)], capture_output=True, text=True)
+    _plist_file().parent.mkdir(parents=True, exist_ok=True)
+    _plist_file().write_text(_plist(a.python or sys.executable), encoding="utf-8")
+    subprocess.run(["launchctl", "unload", str(_plist_file())], capture_output=True)
+    r = subprocess.run(["launchctl", "load", str(_plist_file())], capture_output=True, text=True)
     print(r.stderr.strip() or f"已安装：每天 {', '.join(f'{h:02d}:{m:02d}' for h, m in RUN_TIMES)} 自动起草；日志 {_dir() / '_logs'}")
     return r.returncode
 
 
 def cmd_uninstall(_a) -> int:
-    if PLIST.is_file():
-        subprocess.run(["launchctl", "unload", str(PLIST)], capture_output=True)
-        PLIST.unlink()
+    if _plist_file().is_file():
+        subprocess.run(["launchctl", "unload", str(_plist_file())], capture_output=True)
+        _plist_file().unlink()
     print("已卸载定时任务")
     return 0
 
 
 def cmd_status(_a) -> int:
     r = subprocess.run(["launchctl", "list"], capture_output=True, text=True)
-    line = next((x for x in r.stdout.splitlines() if LABEL in x), "")
-    print(f"定时任务：{'运行中 ' + line if line else ('已写入但未加载' if PLIST.is_file() else '未安装')}")
+    line = next((x for x in r.stdout.splitlines() if x.split()[-1:] == [_label()]), "")
+    print(f"定时任务：{'运行中 ' + line if line else ('已写入但未加载' if _plist_file().is_file() else '未安装')}")
     log = _dir() / "_logs" / "run.log"
     if log.is_file():
         print("最近日志：\n" + "\n".join(log.read_text(encoding="utf-8").splitlines()[-8:]))
@@ -740,7 +751,8 @@ def cmd_selftest(_a) -> int:
 
     deepseek, oembed_text = fake_deepseek, (lambda url: "Agents are finally good enough for real refactors.")
     with tempfile.TemporaryDirectory() as tmp:
-        os.environ.update(EASEL_ROOT=tmp, EASEL_CADENCE_NOW="2026-10-12T09:00:00+08:00", EASEL_NO_NOTIFY="1")
+        os.environ.update(EASEL_ROOT=tmp, EASEL_CADENCE_NOW="2026-10-12T09:00:00+08:00", EASEL_NO_NOTIFY="1",
+                          EASEL_ACCOUNT="twitter-x")
         os.environ.pop("X_BEARER_TOKEN", None)
         _, af, _ = xr._paths()
         cg._atomic_write(af, {"x": {"created": "2026-10-10", "handle": "@me"}})

@@ -15,6 +15,7 @@
 | `account_metrics.total_posts` | `total_posts` |
 | `platform` | `platform` |
 | `profile` | `profile` |
+| `account` | `account` |
 
 ## 文件位置
 
@@ -33,6 +34,7 @@ python3 skills/builtin/skill-data-tracker/scripts/track.py export-followers
     {
       "profile": "账号画像名（与 publish-log 中的 profile 字段对应）",
       "platform": "xiaohongshu|douyin|bilibili|weibo",
+      "account": "xiaohongshu",
       "recorded_at": "ISO 8601 时间戳（记录时间）",
       "followers": 12345,
       "following": 100,
@@ -49,6 +51,7 @@ python3 skills/builtin/skill-data-tracker/scripts/track.py export-followers
 |------|------|------|------|
 | profile | string | 是 | 账号画像名，用于关联 publish-log 中的条目 |
 | platform | string | 是 | 平台标识，枚举值同 publish-log |
+| account | string | 否 | 账号标识；粉丝变化只和同一账号的发布记录关联，缺省算平台的默认账号 |
 | recorded_at | string | 是 | ISO 8601 格式的记录时间 |
 | followers | integer | 是 | 粉丝数 |
 | following | integer | 否 | 关注数 |

@@ -155,3 +155,35 @@ def test_chat_tells_the_agent_which_account_belongs_to_the_persona(client):
     extra = create(client, personas=["甲"])["id"]
     assert persona.persona_prefix("甲").startswith(before)
     assert f"{reg.ENV_ACCOUNT}={extra}" in persona.persona_prefix("甲")
+
+
+def test_publish_record_and_schedule_keep_the_account(client, monkeypatch):
+    extra = create(client, label="小号")["id"]
+    import calendar_ops
+    forwarded = []
+    monkeypatch.setattr(calendar_ops, "_forward_publish_log", lambda *args: forwarded.append(args))
+    web._record_successful_publish(extra, "标题", "正文", web.LOGIN_RUNNERS["zhihu"], "甲")
+    assert forwarded[0][-2:] == ("甲", extra)
+    item = client.get("/api/schedule").json()[0]
+    assert (item["account"], item["profile"]) == (extra, "甲")
+
+    def put(**changes):
+        body = {"title": "标题", "date": item["date"], "platform": "知乎", "status": "published", **changes}
+        return client.put(f"/api/schedule/{item['id']}", json=body).json()["account"]
+
+    assert put() == extra                       # 没传账号 → 不改
+    assert put(account="zhihu") == "zhihu"
+    assert put(account=extra) == extra
+    assert put(platform="抖音") == ""            # 换了平台，账号不再成立
+
+    def post(**fields):
+        return client.post("/api/schedule", json={"title": "t", "date": "2026-07-01", **fields}).json()["account"]
+
+    assert post(platform="知乎", account=extra) == extra
+    assert post(platform="小红书", account=extra) == ""
+    assert post(platform="知乎") == ""
+
+
+@pytest.mark.parametrize("platform", list(web.LOGIN_RUNNERS))
+def test_every_publish_platform_name_is_known_to_the_registry(platform):
+    assert reg.platform_code(web.LOGIN_RUNNERS[platform]["name"]) == platform

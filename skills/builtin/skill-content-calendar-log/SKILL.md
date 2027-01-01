@@ -58,7 +58,8 @@ python skills/shared/scripts/calendar_ops.py list [--kind content] [--platform �
 
 # 手动补记一条已发布（仅当发布未经 publisher 脚本、需人工补录时用）
 python skills/shared/scripts/calendar_ops.py record-publish --platform 小红书 --title "标题" \
-  --type 图文 [--url ...] [--tags "AI,教程"] [--note ...] [--source manual]
+  --type 图文 [--url ...] [--tags "AI,教程"] [--note ...] [--source manual] \
+  [--account 账号标识]   # 该平台有多个账号时必给
 ```
 
 `context` 输出的 `suggestions`（断更提醒 / 临近节点无排期）应原样转达用户，作为"接下来做什么"的依据。

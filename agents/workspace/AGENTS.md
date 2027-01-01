@@ -96,6 +96,7 @@
 - 本轮消息写明了画像绑定的账号时，命令前带上它给出的 `EASEL_ACCOUNT=<账号标识>`（Windows PowerShell 先执行 `$env:EASEL_ACCOUNT='<账号标识>'`）；同平台列了多个就先问用户。
 - 脚本报「有 N 个账号，请指定」时，按列出的画像归属选；没选画像或对不上就问用户。不要用绑定给其他画像的账号。
 - 查看绑定：`python skills/shared/scripts/account_registry.py list --persona <画像>`。添加账号、绑定画像由用户在 Web「账号」页操作。
+- 发布记录、内容日历、`cadence_gate`、数据快照与复盘也按账号分开记和算：同样带 `EASEL_ACCOUNT`，或传 `--account <账号标识>`。没记账号的旧记录算默认账号。
 
 执行任一发布层 SKILL 前做人设一致性检查：
 

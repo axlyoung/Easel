@@ -27,6 +27,18 @@ test('a persona sees its own accounts, otherwise the accounts nobody claimed', (
   assert.equal(lib.usableAccounts(list, 'xiaohongshu', '').length, 3);
 });
 
+test('the calendar shows which account a post went to', () => {
+  const list = [account('xiaohongshu', []), account('xiaohongshu--a1', []),
+    { ...account('wechat-oa', []), name: '微信公众号' }];
+  assert.equal(lib.scheduleTitle(list, '小红书', 'xiaohongshu--a1'), '小红书 · a1');
+  assert.equal(lib.scheduleTitle(list, '小红书', 'xiaohongshu'), '小红书');
+  assert.equal(lib.scheduleTitle(list, '小红书', undefined), '小红书');
+  assert.equal(lib.scheduleTitle(list, '小红书', 'xiaohongshu--ff'), '小红书 · 已删除的账号');
+  assert.equal(lib.scheduleTitle([], '小红书', 'xiaohongshu--a1'), '小红书');
+  assert.deepEqual(ids(lib.accountsByPlatformName(list, '小红书')), ['xiaohongshu', 'xiaohongshu--a1']);
+  assert.deepEqual(ids(lib.accountsByPlatformName(list, '公众号')), ['wechat-oa']);
+});
+
 // 取出发布页的选账号逻辑单独执行
 const page = ts.createSourceFile('PublishPage.tsx', read('components/PublishPage.tsx'),
   ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

@@ -47,11 +47,13 @@ CODE_ROOT = HERE.parents[4]
 SHARED = CODE_ROOT / "skills" / "shared" / "scripts"
 sys.path.insert(0, str(SHARED))
 
+import account_registry  # noqa: E402
 import cadence_gate as cg  # noqa: E402
 import deai_check as dc  # noqa: E402
 
 API = "https://api.x.com/2"
 MEDIA_UPLOAD = "https://upload.twitter.com/1.1/media/upload.json"
+X_ACCOUNT = "twitter-x"   # .env 里只有一套发帖凭据，属于默认 X 账号
 LABEL = "com.easel.x-post"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 DEFAULT_SLOTS = "21:15,09:30"
@@ -164,6 +166,13 @@ def create_tweet(text: str, reply_to: str | None = None, media_ids: list[str] | 
     return str(r["data"]["id"])
 
 
+def _require_default_account() -> None:
+    """点名了追加的 X 账号就停下：用现有凭据发会发到默认账号上。"""
+    chosen = os.environ.get(account_registry.ENV_ACCOUNT, "").strip()
+    if chosen.startswith(f"{X_ACCOUNT}--"):
+        sys.exit("错误：自动发帖只有默认 X 账号的凭据，这个账号请用 compose_link.py 生成预填链接手动发")
+
+
 # --------------------------------------------------------------------------- #
 # 闸门
 # --------------------------------------------------------------------------- #
@@ -194,7 +203,7 @@ def _paths():
 def _record(text: str, url: str, kind: str, typ: str = "post") -> None:
     cmd = [sys.executable, str(SHARED / "cadence_gate.py"), "record", "--platform", "x", "--type", typ,
            "--title", text[:60], "--url", url, "--notes", text, "--skill-source", "skill-x-publisher",
-           "--tags", f"kind:{kind},auto"]
+           "--tags", f"kind:{kind},auto", "--account", X_ACCOUNT]
     subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, EASEL_ROOT=str(_root())))
 
 
@@ -500,6 +509,8 @@ def main() -> int:
     sub.add_parser("status").set_defaults(func=cmd_status)
     sub.add_parser("selftest").set_defaults(func=cmd_selftest)
     a = ap.parse_args()
+    if a.cmd in ("add", "approve", "run", "post", "install"):
+        _require_default_account()
     return a.func(a)
 
 

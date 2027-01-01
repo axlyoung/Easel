@@ -19,6 +19,8 @@ X / LinkedIn / Blogger / Reddit 的新号最怕的不是内容差，是**节奏�
   stages   [--platform P]                                                              打印爬坡表
   selftest
 
+X 有多个账号时每个号单独算阶段和配额，用 --account 或 EASEL_ACCOUNT 指定；没指定就报错，不猜。
+
 时间一律用本机时区。纯标准库。
 """
 from __future__ import annotations
@@ -30,6 +32,9 @@ import sys
 import tempfile
 from datetime import datetime, date, timedelta
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402
 
 PROJECT_ROOT = Path(os.environ.get("EASEL_ROOT") or Path(__file__).resolve().parents[3])
 ANALYTICS = PROJECT_ROOT / "outputs" / "_analytics"
@@ -102,6 +107,7 @@ STAGES: dict[str, list[dict]] = {
     ],
 }
 PLATFORMS = tuple(STAGES)
+ACCOUNT_HELP = "账号标识，如 twitter-x--a1b2c3；缺省取 EASEL_ACCOUNT，只有一个账号时不用给"
 
 
 # --------------------------------------------------------------------------- #
@@ -146,6 +152,12 @@ def load_entries(path: Path = None) -> list[dict]:
     return data.get("entries", [])
 
 
+def account_key(platform: str, explicit: str | None = "") -> str:
+    """这次用的账号在登记表里的键：默认账号就是平台名（旧数据照用），追加的账号用账号标识。"""
+    account = account_registry.active_account(platform, explicit)
+    return account if "--" in account else platform
+
+
 # --------------------------------------------------------------------------- #
 # core
 # --------------------------------------------------------------------------- #
@@ -178,10 +190,14 @@ def stage_for(platform: str, account: dict | None, now: datetime) -> tuple[dict,
     return chosen, age, notes
 
 
-def _platform_entries(entries: list[dict], platform: str) -> list[tuple[datetime, dict]]:
+def _platform_entries(entries: list[dict], platform: str, key: str = "") -> list[tuple[datetime, dict]]:
+    """某个账号（account_key；缺省为默认账号）在该平台的记录，按时间排序。"""
     out = []
     for e in entries:
         if (e.get("platform") or "").lower() != platform:
+            continue
+        account = e.get("account") or ""
+        if (account if "--" in account else platform) != (key or platform):
             continue
         dt = _parse_dt(e.get("published_at") or "")
         if dt:
@@ -200,9 +216,9 @@ def _tags(e: dict) -> set[str]:
 
 
 def evaluate(platform: str, kind: str, has_link: bool, promo: bool, sub: str | None,
-             accounts: dict, entries: list[dict], now: datetime) -> dict:
-    st, age, notes = stage_for(platform, accounts.get(platform), now)
-    hist = _platform_entries(entries, platform)
+             accounts: dict, entries: list[dict], now: datetime, key: str = "") -> dict:
+    st, age, notes = stage_for(platform, accounts.get(key or platform), now)
+    hist = _platform_entries(entries, platform, key)
     today = [e for dt, e in hist if dt.astimezone(now.tzinfo).date() == now.date()]
     week = [e for dt, e in hist if now - dt < timedelta(days=7)]
     month = [e for dt, e in hist if now - dt < timedelta(days=30)]
@@ -273,7 +289,7 @@ def evaluate(platform: str, kind: str, has_link: bool, promo: bool, sub: str | N
 
     verdict = "block" if reasons_block else ("wait" if reasons_wait else "allow")
     return {
-        "platform": platform, "type": kind, "verdict": verdict, "stage": st["name"], "account_age_days": age,
+        "platform": platform, "account": key or platform, "type": kind, "verdict": verdict, "stage": st["name"], "account_age_days": age,
         "reasons": reasons_block + reasons_wait, "next_allowed_at": next_at.isoformat(timespec="minutes") if next_at else None,
         "posts_today": len(posts_today), "posts_week": len(posts_week),
         "limits": {k: st[k] for k in ("day", "week", "gap_h", "links", "promo_ratio", "engage_day", "network_day")},
@@ -289,7 +305,8 @@ def cmd_account(a) -> int:
     if a.show or not a.platform:
         print(json.dumps(accounts, ensure_ascii=False, indent=2) if accounts else "（未登记任何海外账号）")
         return 0
-    acc = accounts.get(a.platform, {})
+    key = account_key(a.platform, a.account)
+    acc = accounts.get(key, {})
     for k in ("created", "active_since", "handle", "karma", "followers"):
         v = getattr(a, k)
         if v is not None:
@@ -298,7 +315,7 @@ def cmd_account(a) -> int:
         if k in acc:
             date.fromisoformat(acc[k])              # 校验格式
     acc["updated_at"] = _now().isoformat(timespec="minutes")
-    accounts[a.platform] = acc
+    accounts[key] = acc
     _atomic_write(ACCOUNTS_FILE, accounts)
     st, age, notes = stage_for(a.platform, acc, _now())
     print(json.dumps({"ok": True, "platform": a.platform, "account": acc, "stage": st["name"],
@@ -307,12 +324,14 @@ def cmd_account(a) -> int:
 
 
 def cmd_check(a) -> int:
-    r = evaluate(a.platform, a.type, a.link, a.promo, a.sub, load_accounts(), load_entries(), _now())
+    r = evaluate(a.platform, a.type, a.link, a.promo, a.sub, load_accounts(), load_entries(), _now(),
+                 account_key(a.platform, a.account))
     print(json.dumps(r, ensure_ascii=False, indent=2))
     return {"allow": EXIT_ALLOW, "wait": EXIT_WAIT, "block": EXIT_BLOCK}[r["verdict"]]
 
 
 def cmd_record(a) -> int:
+    account = account_registry.active_account(a.platform, a.account)
     data = _load_json(LOG_FILE, {"version": "1.0", "entries": []})
     data.setdefault("entries", [])
     tags = [t.strip() for t in (a.tags or "").split(",") if t.strip()]
@@ -329,6 +348,7 @@ def cmd_record(a) -> int:
         "published_at": a.published_at or now_iso, "logged_at": now_iso,
         "initial_metrics": {"views": None, "likes": None, "comments": None, "shares": None},
         "skill_source": a.skill_source or "cadence_gate", "profile": a.profile or "",
+        "account": account,
         "persona_check": {"score": None, "verdict": ""}, "tags": tags, "notes": a.notes or "",
     }
     data["entries"].append(entry)
@@ -337,12 +357,25 @@ def cmd_record(a) -> int:
     return 0
 
 
+def _plan_keys(platform: str, explicit: str | None) -> list[str]:
+    """配额表要列哪些账号：点了名只列那个，没点名列该平台全部账号。"""
+    code = account_registry.platform_code(platform)
+    try:
+        chosen = account_registry.requested_account(explicit)
+        if not code or (chosen and account_registry.split_id(chosen)[0] == code):
+            return [account_key(platform, explicit if code else "")]
+        return [platform if item["isDefault"] else item["id"] for item in account_registry.list_accounts(code)]
+    except account_registry.AccountError as error:
+        sys.exit(f"ERROR: {error}")
+
+
 def cmd_plan(a) -> int:
     accounts, entries, now = load_accounts(), load_entries(), _now()
     rows = []
-    for p in ([a.platform] if a.platform else PLATFORMS):
-        r = evaluate(p, "post", False, False, None, accounts, entries, now)
-        rows.append({"platform": p, "stage": r["stage"], "age_days": r["account_age_days"],
+    for p, key in ((p, key) for p in ([a.platform] if a.platform else PLATFORMS)
+                   for key in _plan_keys(p, a.account)):
+        r = evaluate(p, "post", False, False, None, accounts, entries, now, key)
+        rows.append({"platform": p, "account": key, "stage": r["stage"], "age_days": r["account_age_days"],
                      "today": f"{r['posts_today']}/{r['limits']['day']}", "week": f"{r['posts_week']}/{r['limits']['week']}",
                      "can_post_now": r["verdict"], "next_allowed_at": r["next_allowed_at"],
                      "reasons": r["reasons"], "tip": r["tip"], "notes": r["notes"]})
@@ -390,6 +423,9 @@ def cmd_selftest(_a) -> int:
          evaluate("linkedin", "post", False, False, None, acc, [ent("linkedin", 10)], now)["verdict"] == "wait"),
         ("LinkedIn 正文外链 block（放评论）",
          evaluate("linkedin", "post", True, False, None, acc, [], now)["verdict"] == "block"),
+        ("X 两个账号分开计数",
+         evaluate("x", "post", False, False, None, {**acc, "twitter-x--a1b2c3": {"created": "2026-10-10"}},
+                  [ent("x", 5)], now, "twitter-x--a1b2c3")["verdict"] == "allow"),
         ("未登记账号按 S0 并提示", bool(evaluate("blogger", "post", False, False, None, {}, [], now)["notes"])),
         ("老号刚起用：按起用日从 S1 起步，不按注册时长给 S3",
          stage_for("x", {"created": "2025-07-01", "active_since": "2026-10-12"}, now)[0]["name"].startswith("S1")),
@@ -419,6 +455,7 @@ def main() -> int:
     s.add_argument("--karma", type=int)
     s.add_argument("--followers", type=int)
     s.add_argument("--show", action="store_true")
+    s.add_argument("--account", help=ACCOUNT_HELP)
     s.set_defaults(func=cmd_account)
 
     for name, fn in (("check", cmd_check), ("record", cmd_record)):
@@ -428,6 +465,7 @@ def main() -> int:
         s.add_argument("--link", action="store_true", help="正文含外链")
         s.add_argument("--promo", action="store_true", help="自推内容（推自己的博客/产品/频道）")
         s.add_argument("--sub", help="Reddit 版名，如 r/pcgaming")
+        s.add_argument("--account", help=ACCOUNT_HELP)
         if name == "record":
             s.add_argument("--title", required=True)
             s.add_argument("--url")
@@ -440,6 +478,7 @@ def main() -> int:
 
     s = sub.add_parser("plan")
     s.add_argument("--platform", choices=PLATFORMS)
+    s.add_argument("--account", help="只看这个账号；缺省取 EASEL_ACCOUNT，都没有则列出全部账号")
     s.set_defaults(func=cmd_plan)
     s = sub.add_parser("stages")
     s.add_argument("--platform", choices=PLATFORMS)

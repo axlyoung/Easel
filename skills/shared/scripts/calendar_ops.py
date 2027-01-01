@@ -31,6 +31,10 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import account_registry  # noqa: E402
+
+
 def _find_root() -> Path:
     """定位项目根：优先 EASEL_ROOT env，否则向上找含 outputs/setup.sh 的目录。
     兼容两种布局——项目 skills/shared/scripts/（根在 parents[3]）与 OpenClaw workspace
@@ -117,7 +121,7 @@ def _parse_date(s: str):
 # publish-log 转发（保持归因指标底座同步，best-effort）
 # --------------------------------------------------------------------------- #
 def _forward_publish_log(platform: str, title: str, url: str, ptype: str,
-                         tags: str, source: str, profile: str = "") -> None:
+                         tags: str, source: str, profile: str = "", account: str = "") -> None:
     # 兼容两种布局：项目根 skills/builtin/... 与 OpenClaw workspace 拍平后的 skills/...
     candidates = [
         PROJECT_ROOT / "skills" / "builtin" / "skill-publish-log" / "scripts" / "log.py",
@@ -136,6 +140,8 @@ def _forward_publish_log(platform: str, title: str, url: str, ptype: str,
         cmd += ["--tags", tags]
     if profile:
         cmd += ["--profile", profile]
+    if account:
+        cmd += ["--account", account]
     try:
         subprocess.run(cmd, capture_output=True, timeout=15,
                        env={**os.environ, "EASEL_CALENDAR_AUTORECORD": "0"})
@@ -149,8 +155,10 @@ def _forward_publish_log(platform: str, title: str, url: str, ptype: str,
 def record_publish(platform: str, title: str, url: str = "", ptype: str = "",
                    tags: str = "", note: str = "", source: str = "chat",
                    profile: str = "", data_path: Path | None = None,
-                   forward_log: bool = True, status: str = "published") -> bool:
+                   forward_log: bool = True, status: str = "published",
+                   account: str = "") -> bool:
     """追加一条已发布记录到日历底座。返回是否写入。全程异常安全。
+    account 是发到了哪个账号，缺省取 EASEL_ACCOUNT（发布脚本运行时都有）。
     status='draft' 用于「存草稿」——内容进了平台草稿箱，不算已发布。
     env EASEL_CALENDAR_AUTORECORD=0 时直接跳过（发布页由 web 记录，防重复）。"""
     if os.environ.get("EASEL_CALENDAR_AUTORECORD") == "0":
@@ -158,6 +166,7 @@ def record_publish(platform: str, title: str, url: str = "", ptype: str = "",
     try:
         path = data_path or DEFAULT_DATA
         profile = (profile or os.environ.get("EASEL_ACTIVE_PROFILE") or "").strip()
+        account = account_registry.resolve_account(platform, account)
         now = _today()
         item = {
             "id": _new_id(),
@@ -171,6 +180,7 @@ def record_publish(platform: str, title: str, url: str = "", ptype: str = "",
             "url": url or "",
             "source": source if source in SOURCES else "chat",
             "profile": profile,
+            "account": account,
         }
         items = load(path)
         items.append(item)
@@ -179,7 +189,7 @@ def record_publish(platform: str, title: str, url: str = "", ptype: str = "",
         return False  # 记录失败绝不影响发布
     if forward_log and item['status'] == 'published':
         _forward_publish_log(_norm_platform(platform), item["title"], url, ptype,
-                             tags, "calendar-auto", profile)
+                             tags, "calendar-auto", profile, account)
     return True
 
 
@@ -187,10 +197,11 @@ def record_publish(platform: str, title: str, url: str = "", ptype: str = "",
 # 子命令
 # --------------------------------------------------------------------------- #
 def cmd_record_publish(args) -> None:
+    account = account_registry.active_account(args.platform, args.account)
     ok = record_publish(args.platform, args.title, url=args.url or "",
                         ptype=args.type or "", tags=args.tags or "",
                         note=args.note or "", source=args.source or "chat",
-                        profile=args.profile or "", data_path=Path(args.data),
+                        profile=args.profile or "", data_path=Path(args.data), account=account,
                         forward_log=not args.no_log)
     print(json.dumps({"ok": ok, "skipped": not ok and
                       os.environ.get("EASEL_CALENDAR_AUTORECORD") == "0"},
@@ -392,6 +403,8 @@ def cmd_list(args) -> None:
             continue
         if args.platform and it.get("platform") != _norm_platform(args.platform):
             continue
+        if args.account and account_registry.account_of(it) != args.account:
+            continue
         d = _parse_date(it.get("date", ""))
         if since and (d is None or d < since):
             continue
@@ -411,15 +424,17 @@ def cmd_context(args) -> None:
 
     published = [it for it in items if it.get("status") == "published"
                  and (it.get("kind") or "content") == "content"]
-    # 各平台节奏 + 断更缺口
+    # 各平台节奏 + 断更缺口；同平台的每个账号分开算
     per_platform: dict[str, dict] = {}
     for it in published:
         d = _parse_date(it.get("date", ""))
         if d is None:
             continue
         pf = it.get("platform") or "未标平台"
-        rec = per_platform.setdefault(pf, {"platform": pf, "recent_count": 0,
-                                            "last_date": None})
+        account = account_registry.account_of(it)
+        rec = per_platform.setdefault(account or pf, {
+            "platform": pf, "account": account, "title": account_registry.account_title(it),
+            "recent_count": 0, "last_date": None})
         if back <= d <= today:
             rec["recent_count"] += 1
         if rec["last_date"] is None or d.isoformat() > rec["last_date"]:
@@ -444,7 +459,8 @@ def cmd_context(args) -> None:
                       key=lambda r: (r["days_since_last"] is None, -(r["days_since_last"] or 0))):
         dsl = rec["days_since_last"]
         if dsl is not None and dsl >= args.gap:
-            suggestions.append(f"「{rec['platform']}」已 {dsl} 天未发（近 {args.days} 天 "
+            name = rec["title"] if "「" in rec["title"] else f"「{rec['title']}」"
+            suggestions.append(f"{name}已 {dsl} 天未发（近 {args.days} 天 "
                                f"{rec['recent_count']} 条），考虑补内容")
     sched_dates = {it.get("date") for it in upcoming_sched}
     for ev in upcoming_events:
@@ -458,7 +474,7 @@ def cmd_context(args) -> None:
         "today": today.isoformat(),
         "window_days": args.days,
         "published_recent": sum(r["recent_count"] for r in per_platform.values()),
-        "per_platform": sorted(per_platform.values(), key=lambda r: r["platform"]),
+        "per_platform": sorted(per_platform.values(), key=lambda r: (r["platform"], r["account"])),
         "upcoming_schedules": upcoming_sched,
         "upcoming_events": upcoming_events,
         "suggestions": suggestions,
@@ -553,6 +569,7 @@ def build_parser():
     r.add_argument("--note")
     r.add_argument("--source", default="chat", choices=sorted(SOURCES))
     r.add_argument("--profile", help="创作者画像 / 品牌名（同步写入 publish-log）")
+    r.add_argument("--account", help="发到了哪个账号（账号标识）；缺省取 EASEL_ACCOUNT")
     r.add_argument("--no-log", action="store_true", help="不转发 publish-log")
     r.set_defaults(func=cmd_record_publish)
 
@@ -584,6 +601,7 @@ def build_parser():
     ls.add_argument("--platform")
     ls.add_argument("--since")
     ls.add_argument("--until")
+    ls.add_argument("--account", help="只看这个账号（账号标识）")
     ls.set_defaults(func=cmd_list)
 
     c = sub.add_parser("context", help="规划摘要（供 Agent 读回）")

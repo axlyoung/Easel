@@ -133,6 +133,8 @@ python3 skills/builtin/skill-data-tracker/scripts/track.py snapshot --profile "�
 
 3. 展示脚本返回的 `snapshot` + `delta_vs_last` + 保存路径。
 
+同一平台有多个账号时，三个模式都要加 `--account <账号标识>`（或命令前带 `EASEL_ACCOUNT`），每个账号单独一条曲线；追加账号的快照存在 `{platform}--{后缀}/` 下。
+
 ### Mode B — 增长趋势
 
 ```bash
@@ -162,7 +164,7 @@ python3 skills/builtin/skill-data-tracker/scripts/track.py lifecycle --profile "
 python3 skills/builtin/skill-data-tracker/scripts/track.py export-followers
 ```
 
-默认汇总全部画像和平台到 `outputs/_analytics/follower-log.json`；可用 `--profile` 或 `--platform` 过滤。
+默认汇总全部画像和平台到 `outputs/_analytics/follower-log.json`；可用 `--profile`、`--platform`、`--account` 过滤。
 
 ## Profile 感知
 

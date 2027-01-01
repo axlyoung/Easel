@@ -20,6 +20,8 @@
   record         --url <推文链接> --to @x --file reply.md   发完登记
   selftest
 
+X 有多个账号时用 EASEL_ACCOUNT 指定，目标名单、阶段和次数都按账号分开。
+
 数据：outputs/_analytics/x-targets.json；回复记录复用 outputs/_analytics/publish-log.json。
 """
 from __future__ import annotations
@@ -41,6 +43,7 @@ PROJECT_ROOT = Path(os.environ.get("EASEL_ROOT") or HERE.parents[4])
 SHARED = HERE.parents[3] / "shared" / "scripts"
 sys.path.insert(0, str(SHARED))
 
+import account_registry  # noqa: E402
 import cadence_gate as cg  # noqa: E402
 import deai_check as dc  # noqa: E402
 
@@ -57,10 +60,15 @@ PER_TARGET_DAY = {"S0": 1, "S1": 1, "S2": 2, "S3": 2}
 WINDOWS = ["08:30–10:00", "12:00–13:30", "20:00–22:30"]
 
 
+def account_path(path: Path) -> Path:
+    """当前 X 账号自己的文件：默认账号用原文件名，追加的账号带后缀。"""
+    return account_registry.active_path("twitter-x", path)
+
+
 def _paths():
     root = Path(os.environ.get("EASEL_ROOT") or PROJECT_ROOT)
     a = root / "outputs" / "_analytics"
-    return a / "x-targets.json", a / "intl-accounts.json", a / "publish-log.json"
+    return account_path(a / "x-targets.json"), a / "intl-accounts.json", a / "publish-log.json"
 
 
 def _norm(h: str) -> str:
@@ -82,12 +90,13 @@ def _ctx(now: datetime):
     _, af, lf = _paths()
     accounts = cg.load_accounts(af)
     entries = cg.load_entries(lf)
-    st, age, notes = cg.stage_for("x", accounts.get("x"), now)
+    st, age, notes = cg.stage_for("x", accounts.get(cg.account_key("x")), now)
     return st, age, notes, entries
 
 
 def _replies(entries: list[dict]) -> list[tuple[datetime, dict]]:
-    return [(dt, e) for dt, e in cg._platform_entries(entries, "x") if cg._kind(e) == "reply"]
+    return [(dt, e) for dt, e in cg._platform_entries(entries, "x", cg.account_key("x"))
+            if cg._kind(e) == "reply"]
 
 
 def _target_of(e: dict) -> str:
@@ -179,7 +188,7 @@ def check_reply(text: str, to: str | None, now: datetime) -> dict:
         problems.append(f"和之前的回复相似度 {best[0]:.0%}（“{best[1]}…”），重复回复会被折叠，换个具体内容")
 
     g = cg.evaluate("x", "reply", bool(dc.URL_RE.search(text)), False, None,
-                    cg.load_accounts(_paths()[1]), entries, now)
+                    cg.load_accounts(_paths()[1]), entries, now, cg.account_key("x"))
     if g["verdict"] == "block":
         blocks += g["reasons"]
     elif g["verdict"] == "wait":
@@ -324,6 +333,7 @@ def cmd_selftest(_a) -> int:
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["EASEL_ROOT"] = tmp
+        os.environ[account_registry.ENV_ACCOUNT] = "twitter-x"
         os.environ["EASEL_CADENCE_NOW"] = "2026-10-12T09:00:00+08:00"
         _, af, lf = _paths()
         cg._atomic_write(af, {"x": {"created": "2026-10-10"}})

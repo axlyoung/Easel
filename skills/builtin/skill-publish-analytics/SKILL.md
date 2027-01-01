@@ -83,6 +83,7 @@ python3 skills/builtin/skill-publish-analytics/scripts/analyze.py --profile 画�
 python3 skills/builtin/skill-publish-analytics/scripts/analyze.py --profile 画像名 tags
 python3 skills/builtin/skill-publish-analytics/scripts/analyze.py --profile 画像名 types
 python3 skills/builtin/skill-publish-analytics/scripts/analyze.py --profile 画像名 growth
+python3 skills/builtin/skill-publish-analytics/scripts/analyze.py --account 账号标识 all   # 只看一个账号
 ```
 
 3. 脚本输出结构化 JSON：`summary`（总数/日期范围/平台/各指标覆盖率/全量样本警告）+
