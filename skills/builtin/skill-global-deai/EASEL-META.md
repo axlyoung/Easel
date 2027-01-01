@@ -6,7 +6,7 @@
 | **所属层** | produce |
 | **来源** | Easel 自研；流程与去 AI 味/自查规则参考 WorkBuddy「公众号爆文专家」（github.com/adsorgcn/WorkBuddy，MIT） |
 | **功能描述** | 去 AI 味（中英双语，海外四平台）：deAI 三件套 + 五个结构信号 + 12 项自查 |
-| **核心脚本** | skills/shared/scripts/deai_check.py（确定性计数，exit 1 = 必须改稿） |
+| **核心脚本** | `skills/shared/scripts/deai_check.py`，确定性计数，exit 1 = 必须改稿 |
 | **profile_aware** | true |
 | **自包含** | 是（Blogger 需用户自备 Google OAuth 客户端） |
 

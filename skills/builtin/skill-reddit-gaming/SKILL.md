@@ -5,8 +5,6 @@ description: >
   控节奏（同版冷却、9:1 自推比例），去 AI 味自查，生成预填发帖链接由人点发布。当用户说“发 Reddit/发红迪/
   reddit 游戏/去哪个版发/攒 karma/reddit 养号/会不会被 shadowban”时使用。只做游戏方向。
 layer: publish
-version: 0.1.0
-profile_aware: true
 ---
 
 # Reddit 发布（游戏方向）

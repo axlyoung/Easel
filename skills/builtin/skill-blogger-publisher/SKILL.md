@@ -5,8 +5,6 @@ description: >
   alt），过去 AI 味自查，通过 Blogger 官方 API 建草稿，人在后台看完再发布。当用户说“发 Blogger/发博客/
   写博客/blogspot/写篇长文/建个博客”时使用。
 layer: publish
-version: 0.1.0
-profile_aware: true
 ---
 
 # Blogger 发布（AI 方向长文 · 母本）

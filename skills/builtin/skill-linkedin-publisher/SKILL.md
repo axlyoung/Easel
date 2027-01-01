@@ -5,8 +5,6 @@ description: >
   邀请上限、外链放评论），过去 AI 味自查后生成预填发帖链接由人点发布。当用户说“发领英/发 LinkedIn/
   写个领英帖/LinkedIn 涨粉/领英怎么发/加人”时使用。
 layer: publish
-version: 0.1.0
-profile_aware: true
 ---
 
 # LinkedIn 发布（AI 方向）
