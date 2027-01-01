@@ -386,9 +386,9 @@ export function deleteSchedule(id: string): Promise<{ ok: boolean }> {
 
 // ---- 选题库 ----
 export interface Idea {
-  id: string; title: string; note: string; source: string; status: string; created: number;
+  id: string; title: string; note: string; source: string; source_url?: string; status: string; created: number;
 }
-export type IdeaInput = { title: string; note?: string; source?: string; status?: string };
+export type IdeaInput = { title: string; note?: string; source?: string; source_url?: string; status?: string };
 export function fetchIdeas(): Promise<Idea[]> { return request('/api/ideas'); }
 export function createIdea(item: IdeaInput): Promise<Idea> {
   return request('/api/ideas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item) });
@@ -928,6 +928,7 @@ export function fetchLastTurn(sessionId: string, turnId?: string): Promise<{ sta
 // ═══ 设置面板 · 环境安装（install_tool 引擎桥） ═══
 
 export interface EnvTool {
+  location?: string;
   id: string;
   state: 'ok' | 'missing' | 'no_dir' | 'fail';
   version: string | null;
@@ -1145,3 +1146,5 @@ export function fetchAvailableModels(
     body: JSON.stringify({ baseUrl, key, protocol, slot, name }),
   });
 }
+
+export { request };
